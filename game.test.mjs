@@ -41,6 +41,7 @@ function emptyNight(room) {
 }
 
 test('every preset deals the configured number of secret roles and restores from JSON', () => {
+  assert.deepEqual(PRESETS.map(p => p.size), Array.from({length: 15}, (_, i) => i + 6));
   for (const preset of PRESETS) {
     let room = lobby(preset.size);
     assert.equal(room.config.size,preset.size);
@@ -59,7 +60,12 @@ test('every preset deals the configured number of secret roles and restores from
   }
 });
 test('validates counts, timing, credentials, full rooms and lobby configuration', () => {
-  assert.throws(() => normalizeConfig({size:13}));
+  assert.throws(() => normalizeConfig({size:21}));
+  assert.throws(() => normalizeConfig({size:5}));
+  assert.throws(() => normalizeConfig({mode:'unknown',size:9}));
+  const large = normalizeConfig({mode:'classic',size:20,roles:{wolf:7,villager:11,hunter:1,seer:1}});
+  assert.equal(large.roles.wolf,7);
+  assert.equal(large.roles.villager,11);
   assert.throws(() => normalizeConfig({size:6,roles:{wolf:3,seer:1,villager:2}}));
   assert.throws(() => normalizeConfig({size:6,roles:{wolf:2,seer:2,villager:2}}));
   assert.throws(() => normalizeConfig({size:6,roles:{wolf:2,hunter:1,alien:1,villager:2}}));
@@ -72,6 +78,17 @@ test('validates counts, timing, credentials, full rooms and lobby configuration'
   assert.throws(() => act(room,id(2),{type:'configure',config:{size:6}}));
   act(room,id(1),{type:'configure',config:{size:6}});
   assert.equal(room.config.size,6);
+});
+test('a saved v0.1 table with no mode continues as classic with its original private state', () => {
+  const room = table(six);
+  delete room.config.mode;
+  const restored = JSON.parse(JSON.stringify(room));
+  assert.equal(see(restored,1).config.mode,'classic');
+  assert.deepEqual(see(restored,1).me.wolves,[1,2]);
+  send(restored,1,'wolfVote',5);
+  assert.equal(see(restored,2).me.wolfVotes[0].target,5);
+  assert.equal(tick(restored,restored.deadline),true);
+  assert.equal(restored.phase,'hunter');
 });
 test('host can release a lobby seat, later seats shift, the old window expires and the table can refill', () => {
   const room = lobby(6);
@@ -267,7 +284,7 @@ test('all civilians eliminated grants wolf edge victory, even while good roles s
   assert.equal(room.phase,'finished');
 });
 
-test('all seven recommended boards can reach a result using the public player action interfaces', () => {
+test('all fifteen classic boards can reach a result using the public player action interfaces', () => {
   for (const {size} of PRESETS) {
     const room = lobby(size);
     send(room,1,'start');

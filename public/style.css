@@ -460,6 +460,7 @@ h2 {
   font: bold 1.12rem/1.4 var(--serif);
 }
 .board-size {
+  display: block;
   font-size: 0.85rem;
   color: var(--soft);
   font-weight: 550;
@@ -565,6 +566,14 @@ select {
 }
 .role-grid .field {
   font-size: 0.83rem;
+}
+.role-summary,
+.role-total,
+.center-reveal {
+  margin-top: 8px;
+}
+.center-reveal {
+  font-weight: 650;
 }
 .subtle {
   color: var(--soft);

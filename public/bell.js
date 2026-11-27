@@ -2,7 +2,7 @@
 (() => {
   let context, enabled = false, lastWindow = '';
   const speeches = new Set(['speech', 'campaign', 'pkSpeech']);
-  const ballots = new Set(['election', 'exile']);
+  const ballots = new Set(['election', 'exile', 'onVote']);
   function chime(pitch) {
     if (!enabled || context?.state !== 'running') return;
     const start = context.currentTime;

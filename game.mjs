@@ -1,3 +1,12 @@
+import {
+  actOneNight,
+  normalizeOneNightConfig,
+  startOneNight,
+  tickOneNight,
+  viewOneNight,
+} from './one-night.mjs';
+export { ONE_NIGHT_PRESETS, ONE_NIGHT_ROLE_LABELS } from './one-night.mjs';
+
 export const ROLE_LABELS = Object.freeze({
   wolf: '狼人',
   seer: '预言家',
@@ -26,6 +35,11 @@ const recommended = [
   [11, '十一人守卫', 3, 1, 1, 1, 1, 4],
   [12, '十二人预女猎守', 4, 1, 1, 1, 1, 4],
 ];
+// Larger tables use the same four distinct powers; add a wolf per three seats.
+for (let size = 13; size <= 20; size++) {
+  const wolves = Math.floor(size / 3);
+  recommended.push([size, `${size} 人预女猎守`, wolves, 1, 1, 1, 1, size - wolves - 4]);
+}
 export const PRESETS = recommended.map(([size, label, ...counts]) => ({
   size,
   label,
@@ -45,8 +59,10 @@ function integer(value, min, max, label) {
   return value;
 }
 export function normalizeConfig(input = {}) {
-  ensure(input && typeof input === 'object', '房间设置无效');
-  const size = integer(input.size ?? 9, 6, 12, '人数');
+  ensure(input && typeof input === 'object' && !Array.isArray(input), '房间设置无效');
+  if (input.mode === 'oneNight') return normalizeOneNightConfig(input);
+  ensure(input.mode === undefined || input.mode === 'classic', '游戏模式无效');
+  const size = integer(input.size ?? 9, 6, 20, '人数');
   const counts =
     input.roles ?? PRESETS.find((preset) => preset.size === size).roles;
   ensure(
@@ -80,6 +96,7 @@ export function normalizeConfig(input = {}) {
   const sheriff = input.sheriff ?? true;
   ensure(typeof sheriff === 'boolean', '警长设置无效');
   return {
+    mode: 'classic',
     size,
     roles,
     sheriff,
@@ -172,13 +189,14 @@ function randomBelow(limit) {
 }
 function start(room, now) {
   ensure(room.players.length === room.config.size, '等所有玩家入座后再开局');
-  const deck = roleKeys.flatMap((role) =>
-    Array(room.config.roles[role]).fill(role),
+  const deck = Object.entries(room.config.roles).flatMap(([role, count]) =>
+    Array(count).fill(role),
   );
   for (let i = deck.length - 1; i > 0; i--) {
     const j = randomBelow(i + 1);
     [deck[i], deck[j]] = [deck[j], deck[i]];
   }
+  if (room.config.mode === 'oneNight') return startOneNight(room, now, deck);
   room.players.forEach((player, i) => {
     player.role = deck[i];
     player.antidote = player.poison = deck[i] === 'witch';
@@ -394,6 +412,7 @@ function transfer(room, target, now) {
 }
 export function tick(room, now = Date.now()) {
   if (room.deadline === null || now < room.deadline) return false;
+  if (room.config.mode === 'oneNight') return tickOneNight(room, now);
   switch (room.phase) {
     case 'night':
       resolveNightChoices(room, now);
@@ -565,11 +584,16 @@ export function act(room, id, action, now = Date.now()) {
       room.phase === 'lobby' && id === room.hostId,
       '仅房主可在开局前调整配置',
     );
-    const config = normalizeConfig(action.config);
+    const input = action.config ?? {};
+    ensure(typeof input === 'object' && !Array.isArray(input), '房间设置无效');
+    const config = normalizeConfig({ mode: room.config.mode, ...input });
     ensure(config.size >= room.players.length, '人数不能小于已入座人数');
     room.config = config;
+    change(room, 'lobby', now);
     return;
   }
+  if (room.config.mode === 'oneNight' && room.phase !== 'lobby')
+    return actOneNight(room, p, action, now);
   const { type } = action;
   const allowed = actionsFor(room, p).find((item) => item.type === type);
   ensure(allowed, '当前不能执行此操作');
@@ -668,13 +692,15 @@ function currentSelection(room, p) {
 export function view(room, id, now = Date.now()) {
   const p = room.players.find((player) => player.id === id);
   ensure(p, '玩家凭证无效');
+  if (room.config.mode === 'oneNight' && room.phase !== 'lobby')
+    return viewOneNight(room, p, now);
   const wolf = p.role === 'wolf';
   const activeWolf = wolf && p.alive && room.phase === 'night';
   const witch =
     p.alive && p.role === 'witch' && p.antidote && room.phase === 'witch';
   return {
     code: room.code,
-    config: structuredClone(room.config),
+    config: { mode: 'classic', ...structuredClone(room.config) },
     phase: room.phase,
     phaseId: room.phaseId,
     day: room.day,

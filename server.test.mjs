@@ -44,8 +44,8 @@ async function serverFixture(t, { persist = false } = {}) {
   return fixture;
 }
 
-async function seatTable(api, size, sheriff = true) {
-  const config = { size, sheriff, speechSeconds: 15, nightSeconds: 10, voteSeconds: 10 };
+async function seatTable(api, size, sheriff = true, overrides = {}) {
+  const config = { size, sheriff, speechSeconds: 15, nightSeconds: 10, voteSeconds: 10, ...overrides };
   const host = await api.request('/api/rooms', null, { name: '房主', config }, 201);
   const path = '/api/rooms/' + host.code;
   const joins = await Promise.all(Array.from({ length: size - 1 }, (_, i) =>
@@ -92,13 +92,13 @@ test('releasing a lobby seat closes its stream and revokes only that credential'
   assert.equal((await move(host, room.view.phaseId, { type: 'start' })).view.phase, 'night');
 });
 
-test('a twelve-seat table supports simultaneous joins, private SSE and action retries', async t => {
+test('a twenty-seat classic table supports simultaneous joins, private SSE and action retries', async t => {
   const api = await serverFixture(t);
-  const table = await seatTable(api, 12);
+  const table = await seatTable(api, 20);
   const { path, seats, host, move, read } = table;
-  assert.deepEqual(seats.map(p => p.view.me.seat), Array.from({ length: 12 }, (_, i) => i + 1));
-  assert.equal(new Set(seats.map(p => p.token)).size, 12);
-  await api.request(path + '/join', null, { name: '第十三人' }, 400);
+  assert.deepEqual(seats.map(p => p.view.me.seat), Array.from({ length: 20 }, (_, i) => i + 1));
+  assert.equal(new Set(seats.map(p => p.token)).size, 20);
+  await api.request(path + '/join', null, { name: '第二十一人' }, 400);
   await api.request(path, null, null, 401);
   await api.request(path + '/events', null, null, 401);
   await move(seats[1], host.view.phaseId, { type: 'start' }, 400);
@@ -107,7 +107,7 @@ test('a twelve-seat table supports simultaneous joins, private SSE and action re
   const all = await Promise.all(seats.map(async p => ({ ...await read(p), token: p.token })));
   const wolves = all.filter(p => p.view.me.role === 'wolf');
   const villager = all.find(p => p.view.me.role === 'villager');
-  assert.equal(wolves.length, 4);
+  assert.equal(wolves.length, 6);
   for (const p of all) {
     assert.ok(p.view.players.every(player => !('role' in player) && !('id' in player)));
     assert.deepEqual(p.view.me.wolves, p.view.me.role === 'wolf' ? wolves.map(w => w.view.me.seat) : []);
@@ -168,6 +168,34 @@ test('a persisted seat and deadline survive a server restart, then expire togeth
   await api.restart();
   await api.request(table.path, table.host.token, null, 401);
   await api.request(table.path + '/join', null, { name: '后来者' }, 404);
+});
+
+test('twenty HTTP clients can join a one-night table, reconnect privately and finish a single round', async t => {
+  const api = await serverFixture(t, { persist: true });
+  const { host, path, seats, read, start } = await seatTable(api, 20, false, {
+    mode: 'oneNight', speechSeconds: 180,
+  });
+  await api.request(path + '/join', null, { name: '满座' }, 400);
+  let stage = (await start()).view;
+  assert.equal(stage.config.mode, 'oneNight');
+  assert.equal(stage.config.sheriff, false);
+  assert.equal(Object.values(stage.config.roles).reduce((sum, count) => sum + count, 0), 23);
+  const before = await Promise.all(seats.map(read));
+  assert.equal(new Set(before.map(p => p.view.me.seat)).size, 20);
+  for (const packet of before) {
+    assert.equal(typeof packet.view.me.role, 'string');
+    assert.ok(packet.view.players.every(p => !Object.hasOwn(p, 'role') && !Object.hasOwn(p, 'id')));
+  }
+  await api.restart();
+  assert.deepEqual(await Promise.all(seats.map(read)), before);
+  for (let window = 0; window < 30 && stage.phase !== 'finished'; window++) {
+    assert.ok(Number.isFinite(stage.deadline));
+    api.clock.time = stage.deadline;
+    stage = (await read(host)).view;
+  }
+  assert.equal(stage.phase, 'finished');
+  assert.equal(stage.history.filter(event => event.votes).length, 1);
+  assert.ok(stage.players.every(p => typeof p.role === 'string'));
 });
 
 test('lost create/join responses can be retried without duplicating rooms or seats', async t => {

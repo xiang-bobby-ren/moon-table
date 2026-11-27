@@ -1,22 +1,17 @@
 import { createServer } from 'node:http';
-import { randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { networkInterfaces } from 'node:os';
 import { readFile, realpath } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { act, createRoom, joinRoom, PRESETS, ROLE_LABELS, tick, view, WOLF_SIGNALS } from './game.mjs';
-import { digest, openStore } from './storage.mjs';
-import { inviteSvg } from './invite.mjs';
+import { act, createRoom, joinRoom, tick } from './game.mjs';
+import { openStore } from './storage.mjs';
+import { applyGame, checkRequestId, entryToken, fail, HttpError, inviteImage, playerName, seatPacket, setup } from './protocol.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const publicDir = resolve(root, 'public');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.png': 'image/png', '.ico': 'image/x-icon' };
-
-class HttpError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
-}
-const fail = (status, message) => { throw new HttpError(status, message); };
 
 async function jsonBody(req) {
   if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') fail(415, '请使用 JSON 提交操作。');
@@ -43,17 +38,6 @@ export function lanUrls(port) {
     .map(n => 'http://' + n.address + ':' + port))];
 }
 
-function applyGame(operation) {
-  try { return operation(); }
-  catch (err) { throw new HttpError(400, err.message || '这项操作当前不可用。'); }
-}
-
-function entryToken(key, scope) {
-  if (key === undefined) return randomBytes(32).toString('hex');
-  if (typeof key !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(key)) fail(400, '入座凭证格式错误。');
-  return digest('moon-table/entry/v1/' + scope + '/' + key);
-}
-
 export function createApp({ filename = resolve(root, 'data', 'moon-table.sqlite'), now = Date.now, addresses } = {}) {
   const store = openStore(filename, now);
   store.clean();
@@ -68,9 +52,7 @@ export function createApp({ filename = resolve(root, 'data', 'moon-table.sqlite'
   }
 
   function packet(room, id) {
-    const time = now();
-    return { code: room.code, view: view(room, id, time), serverTime: time,
-      joinUrls: localBases.map(base => base + '/?room=' + room.code) };
+    return seatPacket(room, id, now(), localBases);
   }
 
   function sendStream(client, room) {
@@ -117,8 +99,7 @@ export function createApp({ filename = resolve(root, 'data', 'moon-table.sqlite'
 
   function enter(code, body) {
     const token = entryToken(body.entryKey, code || 'create');
-    const name = typeof body.name === 'string' ? body.name.trim() : '';
-    if (!name || Array.from(name).length > 16 || /[\u0000-\u001f\u007f]/.test(name)) fail(400, '昵称请填写 1–16 个字符。');
+    const name = playerName(body.name);
     const occupied = store.seat(token);
     if (occupied && (!code || occupied.room === code)) {
       return { ...packet(advance(roomOrFail(occupied.room)), occupied.id), token };
@@ -146,7 +127,7 @@ export function createApp({ filename = resolve(root, 'data', 'moon-table.sqlite'
 
   function submit(room, id, body) {
     const { phaseId, requestId } = body;
-    if (typeof requestId !== 'string' || !/^[\w-]{8,100}$/.test(requestId)) fail(400, '操作缺少有效的请求编号。');
+    checkRequestId(requestId);
     if (store.seen(room.code, id, requestId)) return packet(room, id);
     if (phaseId !== room.phaseId) fail(409, '这个环节已经结束，请查看当前操作。');
     const removed = body.type === 'removeSeat' && room.players.find(p => p.seat === body.target);
@@ -184,16 +165,13 @@ export function createApp({ filename = resolve(root, 'data', 'moon-table.sqlite'
     }
     const method = req.method;
     if (method === 'GET' && url.pathname === '/api/invite.svg') {
-      let link;
-      try { link = new URL(url.searchParams.get('url')); } catch { fail(400, '邀请链接无效。'); }
-      const knownOrigin = localBases.includes(link.origin) || link.host === req.headers.host;
-      if (!knownOrigin || !['http:', 'https:'].includes(link.protocol) || link.pathname !== '/' ||
-          (link.search && !/^\?room=\d{6}$/.test(link.search)) || link.username || link.password || link.hash) fail(400, '邀请链接无效。');
+      const svg = inviteImage(url.searchParams.get('url'), link =>
+        localBases.includes(link.origin) || link.host === req.headers.host);
       res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'private, max-age=300' });
-      return res.end(inviteSvg(link.href));
+      return res.end(svg);
     }
     if (method === 'GET' && url.pathname === '/api/setup') {
-      return json(res, 200, { presets: PRESETS, roleLabels: ROLE_LABELS, wolfSignals: WOLF_SIGNALS, startUrls: localBases });
+      return json(res, 200, setup(localBases, 'sse'));
     }
     if (method === 'POST' && url.pathname === '/api/rooms') return json(res, 201, enter(null, await jsonBody(req)));
     const match = /^\/api\/rooms\/(\d{6})(?:\/(join|actions|events))?$/.exec(url.pathname);

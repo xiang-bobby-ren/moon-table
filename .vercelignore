@@ -1,0 +1,12 @@
+.git/
+.vercel/
+.env*
+data/
+*.sqlite*
+*.log
+**/*.test.mjs
+docs/
+Start.cmd
+server.mjs
+storage.mjs
+README.md

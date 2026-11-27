@@ -1,10 +1,9 @@
-import { createHash } from 'node:crypto';
+import { digest } from './protocol.mjs';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 export const RETENTION_MS = 24 * 60 * 60 * 1000;
-export const digest = value => createHash('sha256').update(value).digest('hex');
 
 export function openStore(filename, now) {
   if (filename !== ':memory:') mkdirSync(dirname(filename), { recursive: true });
