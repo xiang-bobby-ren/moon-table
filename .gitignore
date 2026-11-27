@@ -1,0 +1,6 @@
+data/
+node_modules/
+*.sqlite
+*.sqlite-*
+*.log
+.DS_Store
