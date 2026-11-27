@@ -3,6 +3,6 @@
   "framework": null,
   "outputDirectory": "public",
   "rewrites": [
-    { "source": "/api/:route*", "destination": "/api/table?route=:route*" }
+    { "source": "/api/:route*", "destination": "/api/table?route=:route" }
   ]
 }
