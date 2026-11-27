@@ -4,12 +4,17 @@
 
 随包的 `Start.cmd` 用 SQLite 在局域网主持，适合断网聚会。Vercel 函数的临时文件仅属于当前实例，跨请求保存房间要用外部数据库。Supabase 官方建议将网页交给前端托管服务。[Vercel 文件系统说明](https://vercel.com/docs/functions/runtimes#file-system-support) · [Supabase Edge Functions 用途](https://supabase.com/docs/guides/functions/http-methods)
 
-## 首次部署
+## 部署到自己的账号
 
-1. **准备数据库。** 在 Supabase 创建供本应用使用的项目。在 SQL Editor 中运行项目内的 [建表脚本](../cloud/schema.sql)。房间和操作回执位于 `moon_table_private` 私有 schema，使用表所有者连接，浏览器通过游戏 API 获取本座位可见的信息。保持这个 schema 在 Data API 的 exposed schemas 列表之外。
-2. **取得连接串。** 在 Supabase 的 **Connect → Transaction pooler** 中复制 PostgreSQL URI，把密码占位符换成数据库密码。密码里的特殊字符需按 URL 转义。函数使用 TLS、小连接池并关闭预处理语句和查询流水线。建议数据库和 Vercel 函数选择相近地区。[Supabase 连接池说明](https://supabase.com/docs/guides/database/connecting-to-postgres#shared-pooler-transaction-mode)
-3. **关联 Vercel 项目。** 在包含 `vercel.json`、`public/` 和 `api/` 的项目目录，使用下面的命令登录并关联项目。框架选 **Other**。云端用 Node.js 24，输出目录 `public`，无需前端构建命令。源码可以留在本机，从 CLI 上传部署。[Vercel CLI 部署说明](https://vercel.com/docs/projects/deploy-from-cli)
-4. **添加环境变量并部署。** 运行下面第三条命令，在隐藏输入处粘贴 Supabase 连接串，随后执行最后一条。`DATABASE_URL` 只供服务端使用。部署预览环境时另行配置 Preview 环境变量，并使用独立的测试库。[Vercel 环境变量](https://vercel.com/docs/cli/env)
+**有 Codex 或 Claude 的玩家**可以直接把项目首页的开桌请求交给助手。助手使用你批准的连接和账号部署，验证建房和房主座位后返回玩家二维码及私有房主卡。[复制开桌请求](../README.md#用自己的账号开一桌) · [助手操作步骤](agent-setup.md)
+
+**使用浏览器的玩家**可以点项目首页的 **Deploy with Vercel**。选择自己的代码副本和 Vercel 团队，在 Supabase 集成中连接已有的合适资源，或选择新资源并确认套餐。Vercel 把数据库连接自动写入项目的 `POSTGRES_URL`；构建命令 `npm run setup:database` 会在事务中建立或检查游戏表。部署成功后打开生产域名，手机建房即可显示玩家入座码。[Supabase Marketplace 说明](https://supabase.com/docs/guides/integrations/vercel-marketplace)
+
+### 已有独立的 Supabase 数据库
+
+可以在 Vercel 中连接 Supabase 集成；若该资源未出现在选择列表中，也可以用事务连接池的 URI 设置 Vercel 服务端变量 `DATABASE_URL`。手动设置的 `DATABASE_URL` 优先于集成提供的 `POSTGRES_URL`。数据库用户需要有权创建及访问 `moon_table_private` 下的游戏表。保持这个 schema 在 Supabase Data API 的 exposed schemas 列表之外。生产和预览环境各自使用对应的数据库和连接变量。[Supabase 连接池说明](https://supabase.com/docs/guides/database/connecting-to-postgres#shared-pooler-transaction-mode)
+
+从包含 `vercel.json` 的项目根目录部署。Vercel 框架选 **Other**，使用 Node.js 24；仓库已配置构建命令和 `public` 输出目录。如需手动设置 URI，请在 `vercel env add` 的隐藏输入中填写。[Vercel CLI 部署](https://vercel.com/docs/projects/deploy-from-cli)
 
 ```sh
 npx vercel login
@@ -17,6 +22,16 @@ npx vercel link
 npx vercel env add DATABASE_URL production
 npx vercel deploy --prod
 ```
+
+### 部署后自动建房
+
+把下例的域名换成自己的正式生产域名，然后在本地项目目录执行。默认会生成九人经典桌，也可用 `--mode oneNight --size 20` 开一夜狼大桌。
+
+```sh
+npm run setup:room -- --url https://YOUR-PROJECT.vercel.app
+```
+
+助手可把输出中的 `qrUrl` 或 `guestQrFile` 提供给同桌玩家。`ownerCard` 指向部署者设备上的私有文件，房主用它接管已保留的座位。用相同参数重试会尝试恢复这一桌；另开一桌时用 `--output` 指定新的空目录。云端邀请链接在有互联网的同一 Wi-Fi 或不同网络都可以打开。仅在本地网络聚会时，直接运行 `Start.cmd` 并扫描电脑首页上的局域网二维码。
 
 ## 验收一桌
 

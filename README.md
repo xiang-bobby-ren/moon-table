@@ -1,4 +1,4 @@
-# 月下狼桌
+# 月下狼桌 · Moon Table
 
 月下狼桌是一款给面对面玩家用的中文狼人杀网页。大家用自己的手机看牌、提交行动和投票，抬头面对面发言。自动上帝负责计时、结算和记录，房主也参与游戏。
 
@@ -7,14 +7,26 @@
 | 经典狼人杀 | 6–20 人 | 多轮昼夜、按座次限时发言和放逐，可选警长，直至一方获胜 |
 | 一夜狼 | 3–10 人基础玩法，11–20 人本桌扩展 | 一夜换牌、一段全桌讨论、一次投票，按最终身份判胜 |
 
-两种玩法都可在同一 Wi-Fi 下由电脑自托管，也可部署到云端，让玩家打开固定网址入座。[Vercel + Supabase 部署说明](docs/hosting.md)
+## 用自己的账号开一桌
+
+**已经连接 Vercel 和 Supabase 的 Codex 或 Claude** 可以替你部署、验证数据库并开出第一桌。把下面这句话发给它，在服务商弹窗里确认使用的账号与授权即可。首次登录、服务条款或套餐选择由服务商提示。
+
+> 请按 https://github.com/xiang-bobby-ren/moon-table 的部署指南，用我自己的 Vercel 和 Supabase 部署，优先使用免费方案。帮我开一桌 9 人经典狼人杀，把玩家入座二维码和我的私有房主卡分开给我。
+
+人数和玩法可以直接改成「20 人一夜狼」。玩家用普通手机相机扫码入座。房主卡用于在房主自己的手机上接管已创建的座位。[给 Codex / Claude 的部署步骤](docs/agent-setup.md)
+
+**也可以用浏览器部署。** 点下面的按钮，选择自己的 Vercel 团队并连接 Supabase。构建会自动建表。打开部署完成的网址，在手机上创建房间，随后分享大厅里的入座二维码。
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fxiang-bobby-ren%2Fmoon-table&project-name=moon-table&repository-name=moon-table&stores=%5B%7B%22type%22%3A%22integration%22%2C%22integrationSlug%22%3A%22supabase%22%2C%22productSlug%22%3A%22supabase%22%2C%22protocol%22%3A%22storage%22%2C%22allowConnectExistingProduct%22%3Atrue%7D%5D)
+
+**English quick start.** Give your connected assistant this prompt: “Deploy https://github.com/xiang-bobby-ren/moon-table to my Vercel and Supabase accounts. Create a nine-player classic room, give me the guest QR and keep the host card private.” For an offline game, run the local server below and join over the same Wi-Fi.
 
 ## 同一 Wi-Fi 下开第一桌
 
 主机需要 **Node.js 24 或更新版本**。手机使用浏览器即可。局域网版自带网页和二维码编码器，无需安装 npm 依赖，游戏期间可以断开互联网。[Node.js 下载](https://nodejs.org/)
 
 1. **启动主机。** Windows 双击解压后目录里的 **Start.cmd**，浏览器会打开首页。macOS、Linux 或 Windows 终端在项目目录运行下面的命令。
-2. **房主用手机开桌。** 让电脑和手机连接同一 Wi-Fi。电脑本机首页选择 **用手机开桌**，第一位玩家扫码，在手机上选玩法、人数、板子和时限。如果电脑没有显示二维码，也可以在手机输入启动窗口打印的 Wi-Fi 地址。
+2. **房主用手机开桌。** 让电脑和手机连接同一 Wi-Fi。第一位玩家扫描电脑首页「用手机开桌」的二维码，在手机上选玩法、人数、板子和时限。如果电脑没有显示二维码，也可以在手机输入启动窗口打印的 Wi-Fi 地址。
 3. **其余玩家扫码入座。** 房主手机显示第二个二维码，它会直接带人进入这桌。也可以分享房间链接，或先打开同一台主机的首页，再输入六位房间号。有人误入或换错浏览器时，房主可在发牌前释放其座位。
 4. **开局。** 人齐后房主点 **开始发牌**，之后由上帝自动主持。主机保持运行。手机锁屏后，用原浏览器、原地址返回即可续玩。
 

@@ -1,5 +1,6 @@
 import { enterRoom, readSeat, submitMove } from '../cloud/rooms.mjs';
 import { checkRequestId, digest, fail, HttpError, inviteImage, setup } from '../protocol.mjs';
+import { postgresConnection } from '../scripts/provision-connection.mjs';
 
 const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
 const json = (data, status = 200) => Response.json(data, { status, headers });
@@ -14,12 +15,11 @@ function seatResponse(packet, previousTag) {
 }
 
 async function database() {
-  if (!process.env.DATABASE_URL) fail(503, '主持服务尚未连接数据库。');
   if (!client) {
+    const connection = postgresConnection();
+    if (!connection) fail(503, '主持服务尚未连接数据库。');
     const { default: postgres } = await import('postgres');
-    client ??= postgres(process.env.DATABASE_URL, {
-      max: 1, max_pipeline: 1, prepare: false, ssl: 'require', connect_timeout: 8, idle_timeout: 20
-    });
+    client ??= postgres(connection.url, connection.options);
   }
   return client;
 }

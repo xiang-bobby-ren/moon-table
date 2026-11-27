@@ -1,5 +1,6 @@
--- Apply once in Supabase SQL Editor, or in a dedicated PostgreSQL database.
+-- Applied by the cloud build, and also runnable in the Supabase SQL Editor.
 begin;
+select pg_advisory_xact_lock(1667198077, 1);
 create schema if not exists moon_table_private;
 revoke all on schema moon_table_private from public;
 create table if not exists moon_table_private.rooms (
@@ -15,7 +16,7 @@ create table if not exists moon_table_private.actions (
   request_id text not null,
   primary key (room_code, player_id, request_id)
 );
-revoke all on all tables in schema moon_table_private from public;
+revoke all on moon_table_private.rooms, moon_table_private.actions from public;
 alter table moon_table_private.rooms enable row level security;
 alter table moon_table_private.actions enable row level security;
 -- The backend connects as the table owner. No policies grant browser roles access.

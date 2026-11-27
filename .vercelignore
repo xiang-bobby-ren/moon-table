@@ -1,4 +1,5 @@
 .git/
+.github/
 .vercel/
 .env*
 data/
@@ -10,3 +11,7 @@ Start.cmd
 server.mjs
 storage.mjs
 README.md
+AGENTS.md
+CLAUDE.md
+room.private.json
+owner.private.html

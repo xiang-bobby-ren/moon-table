@@ -1,6 +1,6 @@
 {
   "name": "moon-table",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "围桌面杀 · 手机入座，自动上帝，公开票型",
   "type": "module",
@@ -10,6 +10,8 @@
   },
   "scripts": {
     "start": "node server.mjs",
+    "setup:database": "node scripts/provision-schema.mjs",
+    "setup:room": "node scripts/provision-room.mjs",
     "test": "node --test"
   },
   "dependencies": {

@@ -2,6 +2,19 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <script>
+    (() => {
+      function takeCard() {
+        const fields = new URLSearchParams(location.hash.slice(1));
+        if (!fields.has('seat')) return;
+        history.replaceState(history.state, '', location.pathname + location.search);
+        window.moonTableHostCard = Array.from(fields).length === 1 ? fields.get('seat') : '';
+        window.dispatchEvent(new Event('moon-host-card'));
+      }
+      window.addEventListener('hashchange', takeCard);
+      takeCard();
+    })();
+  </script>
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#f6f5ee">
   <title>月下狼桌 · 面对面狼人杀</title>

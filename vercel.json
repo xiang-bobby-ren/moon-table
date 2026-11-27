@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
+  "buildCommand": "npm run setup:database",
   "outputDirectory": "public",
   "rewrites": [
     { "source": "/api/:route*", "destination": "/api/table?route=:route" }

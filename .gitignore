@@ -6,3 +6,5 @@ node_modules/
 .DS_Store
 .env*
 .vercel/
+room.private.json
+owner.private.html

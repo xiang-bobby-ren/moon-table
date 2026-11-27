@@ -75,7 +75,8 @@
     controller = null,
     streamOnline = false,
     pollingTimer,
-    streamTimer;
+    streamTimer,
+    verifyingHost;
   let serverOffset = 0,
     newestTime = -1,
     lastSnapshot = '',
@@ -141,11 +142,6 @@
   function closeDialog() {
     if (dialog.open) dialog.close();
     currentDialog = null;
-  }
-  function roomUrl(code) {
-    const u = new URL('/', location.href);
-    u.searchParams.set('room', code);
-    return u.href;
   }
   function setUrl(code) {
     const u = new URL(location.href);
@@ -224,8 +220,9 @@
     main.innerHTML = `<section class="hero" aria-labelledby="home-title"><canvas class="hero-art" aria-hidden="true"></canvas>
       <div class="hero-content"><div class="eyebrow">面对面狼人杀</div><h1 id="home-title"><span>天黑，</span><wbr><span>请闭眼。</span></h1>
       <p>一人一部手机。经典狼人杀或一夜狼，由上帝主持。</p><div class="hero-actions"><button class="btn-hero" data-do="create"><i class="plus-icon" aria-hidden="true"></i>创建房间</button><button class="btn-ghost" data-do="join">加入房间</button></div></div></section>
+      ${homeAccessPanel()}
       <section aria-labelledby="boards-title"><div class="section-heading"><h2 id="boards-title">推荐板子</h2><button class="text-btn" data-do="custom">自选人数与角色</button></div><div class="boards">${boards}</div></section>
-      <div class="home-foot"><i class="dot"></i><span>经典 6–20 人 · 一夜狼 3–20 人</span>${isLoopback() && startUrls.length ? '<button class="text-btn" data-do="phone-start">用手机开桌</button>' : ''}${remembered && storage.get('seat:' + remembered) ? `<button class="text-btn" data-do="resume" data-code="${escape(remembered)}">返回我的牌桌</button>` : ''}</div>`;
+      <div class="home-foot"><i class="dot"></i><span>经典 6–20 人 · 一夜狼 3–20 人</span>${remembered && storage.get('seat:' + remembered) ? `<button class="text-btn" data-do="resume" data-code="${escape(remembered)}">返回我的牌桌</button>` : ''}</div>`;
     window.drawLandscape?.(main.querySelector('canvas'));
   }
   async function loadSetup() {
@@ -246,18 +243,31 @@
     }
     await setupPending;
   }
-  function isLoopback() {
-    return /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)$/i.test(
-      location.hostname,
-    );
+  function accessibleLinks(alternatives, code) {
+    const links = new Set();
+    const addresses = realtime === 'poll' ? [location.origin] : [location.origin, ...alternatives];
+    for (const address of addresses) {
+      let link;
+      try { link = new URL(address); } catch { continue; }
+      const loopback = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)$/i.test(link.hostname);
+      if (loopback || !['http:', 'https:'].includes(link.protocol)) continue;
+      const share = new URL('/', link.origin);
+      if (code) share.searchParams.set('room', code);
+      links.add(share.href);
+    }
+    return [...links];
   }
-  function phoneStart() {
-    if (!isLoopback() || !startUrls.length) return;
-    openDialog(
-      '用手机开桌',
-      `<p>第一位玩家连接同一 Wi-Fi，扫码在手机上建房。电脑保持运行，其余玩家扫描房间里的入桌码。</p><div class="invite home-invite"><img id="start-qr" width="152" height="152" alt="扫码在手机上开桌" src="${escape(qrSource(startUrls[0]))}"><div class="share-grid"><label class="field">手机访问地址<select id="start-url">${startUrls.map((link) => `<option value="${escape(link)}">${escape(link)}</option>`).join('')}</select></label></div></div>`,
-      'phone-start',
-    );
+
+  function homeAccessPanel() {
+    if (!realtime) return '';
+    const links = accessibleLinks(startUrls);
+    const hint = realtime === 'poll'
+      ? '手机联网后扫码，即可在浏览器中建房或加入房间。同一 Wi-Fi 和移动网络都可以。'
+      : '手机和电脑连接同一 Wi-Fi 后扫码。电脑保持运行，第一位玩家可以在手机上开房。';
+    return `<section class="panel home-access" aria-labelledby="start-heading">
+      <div><h2 id="start-heading">用手机开桌</h2><p class="subtle">${links.length ? hint : '请从手机可访问的网络地址打开首页，以获取扫码入口。'}</p></div>
+      ${links.length ? qrControls('start', links) : ''}
+    </section>`;
   }
   function rules(mode = current?.config.mode || 'classic') {
     const classicRules = [
@@ -485,6 +495,8 @@
     return config;
   }
   function stopRoom() {
+    verifyingHost?.abort();
+    verifyingHost = null;
     controller?.abort();
     controller = null;
     clearTimeout(pollingTimer);
@@ -516,6 +528,36 @@
     const session = seat;
     connectStream(session, controller.signal);
     poll(session, controller.signal);
+  }
+
+  async function openHostCard(code, token) {
+    verifyingHost?.abort();
+    const request = new AbortController();
+    verifyingHost = request;
+    if (!current) main.innerHTML = '<section class="panel"><h1>正在验证房主座位</h1></section>';
+    try {
+      if (!/^\d{6}$/.test(code || '') || !/^[a-f0-9]{64}$/.test(token)) {
+        throw new Error('房主卡格式不正确，请重新打开部署时保存的私人房主卡。');
+      }
+      const packet = await api('/api/rooms/' + code, { token, signal: request.signal });
+      if (request.signal.aborted) return;
+      if (packet.code !== code || packet.view?.code !== code || packet.view.me?.isHost !== true) {
+        throw new Error('这张卡无法验证为本桌房主，请使用部署时保存的私人房主卡。');
+      }
+      startRoom(code, token, packet);
+    } catch (err) {
+      if (request.signal.aborted) return;
+      verifyingHost = null;
+      setUrl(seat?.code || null);
+      if (current) renderRoom();
+      else showHome();
+      const message = err.status === 401 || err.status === 404
+        ? '房间或房主凭证已失效。可以创建新房间，或回到此浏览器原有的座位。'
+        : err.message + ' 网络恢复后也可重新打开私人房主卡。';
+      openDialog('房主座位未打开',
+        `<p>${escape(message)}</p><div class="row"><button class="btn-alt" data-do="close">${current ? '返回牌桌' : '返回首页'}</button></div>`,
+        'host-card-error');
+    }
   }
   function accept(packet) {
     if (
@@ -654,23 +696,7 @@
     return p ? `${p.seat} 号 ${p.name}` : `${n} 号`;
   }
   function inviteLinks() {
-    if (realtime === 'poll') return [roomUrl(current.code)];
-    let localHost = ['localhost', '127.0.0.1', '[::1]', '0.0.0.0'].includes(
-      location.hostname,
-    );
-    return [
-      ...new Set(
-        [...(localHost ? [] : [roomUrl(current.code)]), ...lastLinks].filter(
-          (s) => {
-            try {
-              return ['http:', 'https:'].includes(new URL(s).protocol);
-            } catch {
-              return false;
-            }
-          },
-        ),
-      ),
-    ];
+    return accessibleLinks(lastLinks, current.code);
   }
   function setupPanel() {
     const { config } = current;
@@ -720,15 +746,38 @@
       realtime === 'poll'
         ? '扫码或打开分享的链接加入。'
         : '连接同一 Wi-Fi 后，扫码或打开入桌链接。';
-    return `<section class="panel"><h2>邀请同桌玩家</h2><p class="subtle">${network}房间号 <b>${escape(current.code)}</b>。</p>${links.length ? `<div class="invite"><img id="invite-qr" width="152" height="152" alt="扫码加入本桌" src="${escape(qrSource(links[0]))}"><div class="share-grid"><label class="field">入桌地址<select id="invite-url">${links.map((link) => `<option value="${escape(link)}">${escape(link)}</option>`).join('')}</select></label><div class="row"><button class="btn-alt" data-do="copy-link">复制入桌链接</button><button class="text-btn" data-do="copy-code">复制房间号</button></div></div></div>` : '<p class="subtle">在主持服务的启动窗口中查找手机可访问的地址。</p>'}</section>`;
+    return `<section class="panel"><h2>邀请同桌玩家</h2><p class="subtle">${network}房间号 <b>${escape(current.code)}</b>。</p>${links.length ? qrControls('invite', links) : '<p class="subtle">请用手机可访问的地址打开牌桌。</p>'}</section>`;
   }
+
   function qrSource(url) {
     return '/api/invite.svg?url=' + encodeURIComponent(url);
   }
-  function syncQr() {
-    const qr = byId('invite-qr'),
-      select = byId('invite-url');
-    if (qr && select) qr.src = qrSource(select.value);
+
+  function qrControls(kind, links) {
+    const home = kind === 'start';
+    const title = home ? '首页' : '入桌';
+    const qr = escape(qrSource(links[0]));
+    const address = links.length === 1
+      ? `<input id="${kind}-url" readonly value="${escape(links[0])}">`
+      : `<select id="${kind}-url">${links.map(link => `<option value="${escape(link)}">${escape(link)}</option>`).join('')}</select>`;
+    const filename = home ? '月下狼桌-首页.svg' : '月下狼桌-' + current.code + '.svg';
+    return `<div class="invite">
+      <img id="${kind}-qr" width="160" height="160" alt="${home ? '扫码打开游戏首页' : '扫码加入本桌'}" src="${qr}">
+      <div class="share-grid"><label class="field">${title}地址${address}</label>
+        <div class="row"><button class="btn-alt" data-do="${home ? 'copy-home' : 'copy-link'}">复制${title}链接</button>
+          <a class="text-btn" id="${kind}-download" download="${escape(filename)}" href="${qr}">下载二维码</a>
+          ${home ? '' : '<button class="text-btn" data-do="copy-code">复制房间号</button>'}
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function syncQr(kind) {
+    const address = byId(kind + '-url');
+    if (!address) return;
+    const src = qrSource(address.value);
+    byId(kind + '-qr').src = src;
+    byId(kind + '-download').href = src;
   }
   function privateContent() {
     const me = current.me;
@@ -942,7 +991,7 @@
       byId('invite-url')
     ) {
       byId('invite-url').value = prevInvite;
-      syncQr();
+      syncQr('invite');
     }
     if (focusAction && !dialog.open) {
       const target = [...main.querySelectorAll('[data-do]')].find(
@@ -1129,9 +1178,6 @@
       case 'custom':
         openCreate(9, true);
         break;
-      case 'phone-start':
-        phoneStart();
-        break;
       case 'join':
         openJoin();
         break;
@@ -1157,6 +1203,9 @@
       case 'private':
         privateFor = privateFor === current.me.seat ? null : current.me.seat;
         renderRoom();
+        break;
+      case 'copy-home':
+        copyValue(byId('start-url')?.value, '首页链接');
         break;
       case 'copy-link':
         copyValue(byId('invite-url')?.value, '入桌链接');
@@ -1199,7 +1248,8 @@
   });
   body.addEventListener('submit', handleForm);
   main.addEventListener('change', (e) => {
-    if (e.target.id === 'invite-url') syncQr();
+    if (e.target.id === 'invite-url') syncQr('invite');
+    if (e.target.id === 'start-url') syncQr('start');
   });
   body.addEventListener('change', (e) => {
     if (e.target.name === 'target' && e.target.form?.elements.target2) {
@@ -1207,10 +1257,6 @@
       if (second.value === e.target.value) second.value = '';
       for (const option of second.options)
         option.disabled = !!e.target.value && option.value === e.target.value;
-    }
-    if (e.target.id === 'start-url') {
-      byId('start-qr').src = qrSource(e.target.value);
-      return;
     }
     const f = byId('create-form');
     if (f && e.target.name === 'gameMode') {
@@ -1250,16 +1296,26 @@
   setInterval(updateClock, 250);
   const queryCode = new URLSearchParams(location.search).get('room');
   const initialCode = queryCode || storage.get('recent');
-  showHome();
-  if (initialCode && /^\d{6}$/.test(initialCode)) {
-    const token = storage.get('seat:' + initialCode);
-    if (token) startRoom(initialCode, token);
-    else if (queryCode) openJoin(queryCode);
+  function consumeHostCard() {
+    if (!Object.hasOwn(window, 'moonTableHostCard')) return false;
+    const token = window.moonTableHostCard;
+    delete window.moonTableHostCard;
+    openHostCard(new URLSearchParams(location.search).get('room'), token);
+    return true;
+  }
+  window.addEventListener('moon-host-card', consumeHostCard);
+  if (!consumeHostCard()) {
+    showHome();
+    if (initialCode && /^\d{6}$/.test(initialCode)) {
+      const token = storage.get('seat:' + initialCode);
+      if (token) startRoom(initialCode, token);
+      else if (queryCode) openJoin(queryCode);
+    }
   }
   loadSetup()
     .then(() => {
       if (current) renderRoom();
-      else if (!seat && !dialog.open) showHome();
+      else if (!seat && !verifyingHost && !dialog.open) showHome();
     })
     .catch(() => {});
 })();
