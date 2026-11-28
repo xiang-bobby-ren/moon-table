@@ -224,6 +224,8 @@ test('sheriff registration is sealed, withdrawn public candidates are excluded, 
   assert.deepEqual(see(room,1).candidates,[]);
   assert.deepEqual(see(room,1).history.map(h => h.kind),['night']);
   for (const s of [1,2]) send(room,s,'run');
+  assert.ok(!actions(room,1).includes('withdraw'));
+  assert.throws(() => send(room,1,'withdraw'), /当前不能/);
   for (const s of [3,4,5,6,8,9]) send(room,s,'pass');
   assert.deepEqual(see(room,8).candidates,[1,2,7]);
   assert.ok(see(room,8).players.every(p => p.alive));

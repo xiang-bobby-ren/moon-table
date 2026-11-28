@@ -161,7 +161,7 @@
     if (kind === 'rules') rules(mode);
     if (kind === 'ready') openReady();
     if (kind === 'join') {
-      openJoin(joinCode);
+      openJoin(joinCode, join.dataset.key);
       byId('join-form').elements.name.value = joinName;
     }
   }
@@ -581,10 +581,10 @@
         modeLabels(f.elements.gameMode.value),
       ).reduce((sum, r) => sum + Number(f.elements['role_' + r].value), 0);
   }
-  function openJoin(code = '') {
+  function openJoin(code = '', entryKey = nonce()) {
     openDialog(
       T("加入房间", "Join a room"),
-      `<form id="join-form" class="form-stack" data-key="${nonce()}"><label class="field">${T("六位房间号", "Six-digit room code")}<input class="join-code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" placeholder="000000" required value="${escape(code)}"></label><label class="field">${T("你的称呼", "Your nickname")}<input name="name" maxlength="16" autocomplete="nickname" placeholder="${T("其他玩家看到的名字", "Name shown to other players")}" value="${escape(storage.get('nickname'))}"></label><p class="subtle">${T("打开房主分享的游戏地址，输入六位房间号即可入座。", "Open the host's game link and enter the six-digit code to take a seat.")}</p><p class="form-error" role="alert"></p><button class="btn fill" type="submit">${T("加入牌桌", "Take a seat")}</button></form>`,
+      `<form id="join-form" class="form-stack" data-key="${entryKey}"><label class="field">${T("六位房间号", "Six-digit room code")}<input class="join-code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" placeholder="000000" required value="${escape(code)}"></label><label class="field">${T("你的称呼", "Your nickname")}<input name="name" maxlength="16" autocomplete="nickname" placeholder="${T("其他玩家看到的名字", "Name shown to other players")}" value="${escape(storage.get('nickname'))}"></label><p class="subtle">${T("打开房主分享的游戏地址，输入六位房间号即可入座。", "Open the host's game link and enter the six-digit code to take a seat.")}</p><p class="form-error" role="alert"></p><button class="btn fill" type="submit">${T("加入牌桌", "Take a seat")}</button></form>`,
       'join',
     );
   }
