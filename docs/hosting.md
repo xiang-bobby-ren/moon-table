@@ -6,7 +6,7 @@
 
 ## 部署到自己的账号
 
-**有 Codex 或 Claude 的玩家**可以直接把项目首页的开桌请求交给助手。助手使用你批准的连接和账号部署，验证建房和房主座位后返回玩家二维码及私有房主卡。[复制开桌请求](../README.md#用自己的账号开一桌) · [助手操作步骤](agent-setup.md)
+**手机上的 Codex 或 Claude** 可以用你授权的 Vercel Hobby 和 Supabase Free 部署，然后给你开桌链接。在手机上点「开桌并入座」后，把大厅二维码发给其他玩家即可。若要求助手提前建桌，它也能分别交付玩家二维码和私人房主卡。[复制开桌请求](../README.md#用手机和自己的免费账号开一桌) · [助手操作步骤](agent-setup.md)
 
 **使用浏览器的玩家**可以点项目首页的 **Deploy with Vercel**。选择自己的代码副本和 Vercel 团队，在 Supabase 集成中连接已有的合适资源，或选择新资源并确认套餐。Vercel 把数据库连接自动写入项目的 `POSTGRES_URL`；构建命令 `npm run setup:database` 会在事务中建立或检查游戏表。部署成功后打开生产域名，手机建房即可显示玩家入座码。[Supabase Marketplace 说明](https://supabase.com/docs/guides/integrations/vercel-marketplace)
 
