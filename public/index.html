@@ -21,13 +21,17 @@
   <link rel="stylesheet" href="/style.css">
   <script src="/art.js" defer></script>
   <script src="/bell.js" defer></script>
+  <script src="/role-guide.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
   <header class="mast">
     <div class="mast-inner">
       <button class="brand" data-do="home" aria-label="月下狼桌首页"><span class="emblem" aria-hidden="true"><i></i></span><span>月下狼桌<small>MOON TABLE</small></span></button>
-      <button class="rules-link" data-do="rules"><i class="book" aria-hidden="true"></i>游戏规则</button>
+      <nav class="table-help" aria-label="游戏帮助">
+        <button class="rules-link guide-link" data-do="guide"><i class="book" aria-hidden="true"></i>身份图鉴</button>
+        <button class="rules-link" data-do="rules">游戏规则</button>
+      </nav>
     </div>
   </header>
   <main id="main" class="shell" tabindex="-1"></main>

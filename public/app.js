@@ -142,6 +142,14 @@
   function closeDialog() {
     if (dialog.open) dialog.close();
     currentDialog = null;
+    body.replaceChildren();
+    byId('dialog-title').textContent = '';
+  }
+  function concealPrivate() {
+    if (currentDialog === 'action') closeDialog();
+    if (privateFor === null) return;
+    privateFor = null;
+    if (current) renderRoom();
   }
   function setUrl(code) {
     const u = new URL(location.href);
@@ -251,10 +259,11 @@
     const boards = examples
       .map(({ mode, size, title, detail }, i) => {
         const p = preset(size, mode);
+        const roster = p ? rolesSummary(p.roles, mode).split(' · ').map(label => `<span>${escape(label)}</span>`).join(' ') : '查看推荐角色';
         return `<button class="board" data-do="create" data-size="${size}" data-mode="${mode}">
         <span class="board-top"><i class="board-icon" aria-hidden="true"><b class="${artClasses[i]}"></b></i>
         <span><span class="board-name">${title}</span><span class="board-size">${detail} · ${size} 人</span></span></span>
-        <span class="board-roles">${p ? escape(rolesSummary(p.roles, mode)) : '查看推荐角色'}</span></button>`;
+        <span class="board-roles">${roster}</span></button>`;
       })
       .join('');
     main.innerHTML = `<section class="hero" aria-labelledby="home-title"><canvas class="hero-art" aria-hidden="true"></canvas>
@@ -262,8 +271,8 @@
       <p>${ready ? `${choice.size} 人${modeName(choice)} · 系统主持，房主也拿牌。` : '开桌链接的人数或玩法无效，请重新选择。'}</p>
       <div class="hero-actions"><button class="btn-hero" data-do="${ready ? 'quick-start' : 'create'}"><i class="plus-icon" aria-hidden="true"></i>${ready ? '开桌并入座' : '选择玩法'}</button><button class="btn-ghost" data-do="join">加入房间</button></div>
       <button class="hero-settings" data-do="create" data-mode="${choice.mode}" data-size="${choice.size}">调整玩法、人数或称呼</button><p id="quick-error" role="alert"></p></div></section>
-      ${homeAccessPanel()}
-      <section aria-labelledby="boards-title"><div class="section-heading"><h2 id="boards-title">推荐板子</h2><button class="text-btn" data-do="custom">自选人数与角色</button></div><div class="boards">${boards}</div></section>
+      <div class="home-tools"><section aria-labelledby="boards-title"><div class="section-heading"><h2 id="boards-title">推荐板子</h2><button class="text-btn" data-do="custom">自选人数与角色</button></div><div class="boards">${boards}</div></section>
+      ${homeAccessPanel()}</div>
       <div class="home-foot"><i class="dot"></i><span>经典 6–20 人 · 一夜狼 3–20 人</span>${remembered && storage.get('seat:' + remembered) ? `<button class="text-btn" data-do="resume" data-code="${escape(remembered)}">返回我的牌桌</button>` : ''}</div>`;
     window.drawLandscape?.(main.querySelector('canvas'));
   }
@@ -373,9 +382,32 @@
         )
         .join(
           '',
-        )}</div><div class="rule-list">${parts.map(([title, copy]) => `<section><h3>${title}</h3><p>${copy}</p></section>`).join('')}</div>`,
+        )}</div><p class="rules-guide"><button class="text-btn" data-do="guide" data-mode="${mode}">查看本玩法身份图鉴</button></p><div class="rule-list">${parts.map(([title, copy]) => `<section><h3>${title}</h3><p>${copy}</p></section>`).join('')}</div>`,
       'rules',
     );
+  }
+  function guideFields(entry) {
+    return `<dl class="role-facts"><div><dt>行动要点</dt><dd>${escape(entry.tip)}</dd></div><div><dt>获胜条件</dt><dd>${escape(entry.win)}</dd></div></dl>`;
+  }
+  function showGuide(mode) {
+    if (mode !== 'oneNight') mode = 'classic';
+    if (!window.moonRoleGuide) {
+      openDialog('身份图鉴', '<p>身份说明暂时未加载。网络恢复后可刷新页面重试。</p>', 'guide');
+      return;
+    }
+    const roster = current && (current.config.mode || 'classic') === mode ? current.config.roles : null;
+    const cards = window.moonRoleGuide.list(mode).map(entry => {
+      const count = roster ? Number(roster[entry.role]) || 0 : null;
+      const amount = count === null ? '' : ` · ${count ? '本桌 ' + count + ' 张' : '本桌未使用'}`;
+      return `<details name="guide-role" class="guide-card"><summary><span class="guide-seal ${entry.camp === '狼人阵营' ? 'wolf-camp' : ''}" aria-hidden="true">${escape(entry.name.slice(0, 1))}</span><span><b>${escape(entry.name)}</b><small>${escape(entry.camp + amount)}</small></span><i aria-hidden="true"></i></summary><div class="guide-copy"><p>${escape(entry.ability)}</p>${guideFields(entry)}</div></details>`;
+    }).join('');
+    const tabs = [['classic', '经典狼人杀'], ['oneNight', '一夜狼']].map(([key, title]) =>
+      `<button data-do="guide" data-mode="${key}" aria-pressed="${key === mode}">${title}</button>`
+    ).join('');
+    const intro = mode === 'oneNight'
+      ? '每人一张起手牌，中央另有三张。按起手身份行动，按最终身份判胜。'
+      : '好人分为平民和神职。警长由竞选产生，放逐投票时有 1.5 票。';
+    openDialog('身份图鉴', `<div class="history-filters guide-modes" aria-label="选择图鉴玩法">${tabs}</div><p class="guide-intro">${intro}</p><div class="guide-list">${cards}</div>`, 'guide');
   }
   function durationOptions(values, initial) {
     return [...new Set([...values, initial])]
@@ -613,12 +645,7 @@
     serverOffset = packet.serverTime - Date.now();
     lastLinks = packet.joinUrls || [];
     const next = packet.view;
-    if (
-      current &&
-      current.phaseId !== next.phaseId &&
-      !isPrivatePhase(next.phase)
-    )
-      privateFor = null;
+    if (current && current.phaseId !== next.phaseId) privateFor = null;
     const snap = JSON.stringify({ ...next, serverNow: undefined });
     if (
       actionPhase !== undefined &&
@@ -731,7 +758,11 @@
       0,
       Math.ceil((current.deadline - (Date.now() + serverOffset)) / 1000),
     );
-    t.textContent = `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+    const value = `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+    if (t.textContent !== value) {
+      t.textContent = value;
+      t.parentElement.classList.toggle('time-low', n <= 10);
+    }
   }
   function seatLabel(n) {
     const p = current?.players.find((x) => x.seat === Number(n));
@@ -746,7 +777,7 @@
     const timing = one
       ? `全桌讨论 ${config.speechSeconds} 秒 · 中央 3 张牌`
       : `每人发言 ${config.speechSeconds} 秒 · ${config.sheriff ? '警长 1.5 票' : '无警长'}`;
-    return `<section class="panel"><div class="panel-head"><h2>本桌设置</h2>${current.phase === 'lobby' && current.me.isHost ? '<button class="text-btn" data-do="edit-config">修改</button>' : ''}</div>
+    return `<section class="panel" id="table-settings"><div class="panel-head"><h2>本桌设置</h2>${current.phase === 'lobby' && current.me.isHost ? '<button class="text-btn" data-do="edit-config">修改</button>' : ''}</div>
       <h3>${escape(modeName(config))} · ${config.size} 人</h3><p>${escape(rolesSummary(config.roles, config.mode))}</p><p class="subtle">${timing}</p><p class="subtle">夜间 ${config.nightSeconds} 秒 · 投票 ${config.voteSeconds} 秒</p></section>`;
   }
   function seatPanel() {
@@ -777,7 +808,7 @@
         .filter(Boolean)
         .join(' · ');
       available.push(
-        `<div class="seat ${p.alive ? '' : 'out'}"><b>${p.seat}</b><div><span>${escape(p.name)}</span>${meta ? `<small>${escape(meta)}</small>` : ''}</div></div>`,
+        `<div class="seat ${p.alive ? '' : 'out'} ${p.seat === v.me.seat ? 'my-seat' : ''}"><b>${p.seat}</b><div><span>${escape(p.name)}</span>${meta ? `<small>${escape(meta)}</small>` : ''}</div></div>`,
       );
     }
     return `<section class="panel"><div class="panel-head"><h2>桌上座位</h2><span class="tag">${v.phase === 'lobby' ? v.players.length + ' / ' + v.config.size + ' 已入座' : v.players.filter((p) => p.alive).length + ' 人存活'}</span></div><div class="seats">${available.join('')}</div></section>`;
@@ -788,7 +819,7 @@
       realtime === 'poll'
         ? '扫码或打开分享的链接加入。'
         : '连接同一 Wi-Fi 后，扫码或打开入桌链接。';
-    return `<section class="panel"><h2>邀请同桌玩家</h2><p class="subtle">${network}房间号 <b>${escape(current.code)}</b>。</p>${links.length ? qrControls('invite', links) : '<p class="subtle">请用手机可访问的地址打开牌桌。</p>'}</section>`;
+    return `<section class="panel share-panel"><h2>邀请同桌玩家</h2><p class="subtle">${network}</p>${links.length ? qrControls('invite', links) : '<p class="subtle">请用手机可访问的地址打开牌桌。</p>'}</section>`;
   }
 
   function qrSource(url) {
@@ -823,10 +854,17 @@
   }
   function privateContent() {
     const me = current.me;
-    if (isOneNight(current.config)) {
-      const role = modeLabels('oneNight')[me.role] || '身份牌';
-      const prefix = current.phase === 'finished' ? '最终身份' : '起手身份';
-      return `<div class="private-note"><h3>${prefix} · ${escape(role)}</h3>${(me.notes || []).map((t) => `<p>${escape(t)}</p>`).join('')}</div>`;
+    const one = isOneNight(current.config);
+    const finished = current.phase === 'finished';
+    const role = one && !finished ? me.originalRole : me.role;
+    const entry = window.moonRoleGuide?.get(current.config.mode || 'classic', role);
+    const title = one ? (finished ? '最终身份' : '起手身份') : '我的身份牌';
+    const name = entry?.name || modeLabels(one ? 'oneNight' : 'classic')[role] || '尚未发牌';
+    const face = `<div class="identity-face"><small>${title}</small><h3>${escape(name)}</h3>${entry ? `<span>${escape(entry.camp)}</span>` : ''}</div>`;
+    const instructions = entry ? `<p class="identity-ability">${escape(entry.ability)}</p><details class="identity-rules" data-event="my-role-rules"><summary>行动要点与获胜条件</summary>${guideFields(entry)}</details>` : '';
+    const notes = (me.notes || []).map(t => `<p>${escape(t)}</p>`).join('');
+    if (one) {
+      return `<div class="identity-card">${face}${notes ? `<div class="private-note">${notes}</div>` : ''}${instructions}</div>`;
     }
     const knife = Number.isInteger(me.knifeTarget)
       ? me.knifeTarget === 0
@@ -838,11 +876,12 @@
     const wolfVotes = me.wolfVotes?.length
       ? `<p>狼队当前刀票</p><ul class="signals">${me.wolfVotes.map((v) => `<li>${escape(v.voter)} 号 · ${v.target ? '刀 ' + escape(v.target) + ' 号' : '空刀'}</li>`).join('')}</ul>`
       : '';
-    return `<div class="private-note"><h3>${escape(labels[me.role] || '尚未发牌')}</h3>${knife ? `<p>${knife}</p>` : ''}${wolfVotes}${me.wolves?.length ? `<p>狼队座位：${me.wolves.map(escape).join('、')} 号</p>` : ''}${me.role === 'witch' ? `<p>解药${me.antidote ? '可用' : '已用'} · 毒药${me.poison ? '可用' : '已用'}</p>` : ''}${me.role === 'guard' && me.lastGuard > 0 ? `<p>上夜守护 ${escape(me.lastGuard)} 号</p>` : ''}${(me.notes || []).map((t) => `<p>${escape(t)}</p>`).join('')}${me.signals?.length ? `<p><b>狼队口令</b></p><ul class="signals">${me.signals.map((s) => `<li>${escape(s.seat)} 号 · ${escape(s.signal)}${s.target ? ` · ${escape(s.target)} 号` : ''}</li>`).join('')}</ul>` : ''}</div>`;
+    const personal = `${knife ? `<p>${knife}</p>` : ''}${wolfVotes}${me.wolves?.length ? `<p>狼队座位：${me.wolves.map(escape).join('、')} 号</p>` : ''}${me.role === 'witch' ? `<p>解药${me.antidote ? '可用' : '已用'} · 毒药${me.poison ? '可用' : '已用'}</p>` : ''}${me.role === 'guard' && me.lastGuard > 0 ? `<p>上夜守护 ${escape(me.lastGuard)} 号</p>` : ''}${notes}${me.signals?.length ? `<p><b>狼队口令</b></p><ul class="signals">${me.signals.map((s) => `<li>${escape(s.seat)} 号 · ${escape(s.signal)}${s.target ? ` · ${escape(s.target)} 号` : ''}</li>`).join('')}</ul>` : ''}`;
+    return `<div class="identity-card">${face}${personal ? `<div class="private-note">${personal}</div>` : ''}${instructions}</div>`;
   }
   function rolesPanel() {
     const revealed = privateFor === current.me.seat;
-    return `<section class="panel"><div class="panel-head"><h2>我的身份</h2><span class="tag">${current.me.seat} 号${current.me.alive ? '' : ' · 已出局'}</span></div><button class="btn-alt" data-do="private">${revealed ? '收起私人信息' : '查看私人信息'}</button>${revealed ? privateContent() : ''}</section>`;
+    return `<section class="panel identity-panel"><div class="panel-head"><h2>我的身份</h2><button class="text-btn" data-do="private" aria-expanded="${revealed}">${revealed ? '收起私人信息' : '查看私人信息'}</button></div>${revealed ? privateContent() : '<p class="subtle">只在自己的手机上翻牌，查看身份、行动说明和私人记录。</p>'}</section>`;
   }
   function publicRoleLines(v) {
     if (!isOneNight(v.config) || v.phase !== 'finished') return [];
@@ -862,17 +901,14 @@
     const counts = new Map();
     for (const { target, weight } of votes)
       if (target) counts.set(target, (counts.get(target) || 0) + weight);
-    return [...counts]
-      .sort((a, b) => b[1] - a[1] || a[0] - b[0])
-      .map(([n, w]) => `${n} 号 ${w} 票`)
-      .join(' · ');
+    return [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
   }
   function exportHistory() {
     const entries = current.history || [];
     const rows = entries.flatMap((e) => {
       if (e.kind === 'reveal' && isOneNight(current.config))
         return ['身份揭晓', ...publicRoleLines(current)];
-      const total = e.votes ? totals(e.votes) : '';
+      const total = e.votes ? totals(e.votes).map(([n, w]) => `${n} 号 ${w} 票`).join(' · ') : '';
       return [
         `第 ${e.day} 天 · ${e.text}`,
         ...(total ? ['  票数：' + total] : []),
@@ -906,8 +942,8 @@
           historyFilter === 'all' ||
           (historyFilter === 'votes'
             ? e.kind === 'vote'
-            : Array.isArray(e.deaths) ||
-              ['dawn', 'shoot', 'exile'].includes(e.kind)),
+            : Array.isArray(e.deaths) || e.kind === 'shoot' || e.kind === 'exile' ||
+              (e.kind === 'dawn' && !isOneNight(current.config))),
       )
       .reverse();
     const filters = Object.entries({
@@ -928,11 +964,14 @@
             .join('');
           return `<li><details class="ballots" data-event="${e.id}"><summary>查看全桌身份与中央牌</summary>${reveal}</details></li>`;
         }
-        const tally = e.votes?.length ? totals(e.votes) : '';
+        const tally = totals(e.votes || []).map(([target, weight]) =>
+          `<span>${escape(target)} 号 <b>${escape(weight)} 票</b></span>`).join('');
+        const abstentions = e.votes?.filter(v => !v.target).length || 0;
+        const abstained = abstentions ? `<span>弃票 <b>${abstentions} 人</b></span>` : '';
         const ballots = e.votes?.length
-          ? `<details class="ballots" data-event="${e.id}"><summary>查看 ${e.votes.length} 张选票</summary>${e.votes.map((v) => `<div>${escape(voteLine(v))}</div>`).join('')}</details>`
+          ? `<details class="ballots" data-event="${e.id}"><summary>查看 ${e.votes.length} 张选票</summary><div class="vote-list">${e.votes.map((v) => `<div><b>${escape(v.voter)} 号</b><span>${v.target ? `投给 ${escape(v.target)} 号` : v.timedOut ? '超时弃票' : '弃票'}</span><small>${v.target ? escape(v.weight) + ' 票' : '—'}</small></div>`).join('')}</div></details>`
           : '';
-        return `<li><small>第 ${escape(e.day)} 天</small>${escape(e.text)}${tally ? `<div class="subtle">${escape(tally)}</div>` : ''}${ballots}</li>`;
+        return `<li><small>第 ${escape(e.day)} 天</small><strong>${escape(e.text)}</strong>${tally || abstained ? `<div class="vote-tally">${tally}${abstained}</div>` : ''}${ballots}</li>`;
       })
       .join('');
     return `<section class="panel"><div class="panel-head"><h2>公共战报</h2><button class="text-btn" data-do="export-history" ${events.length ? '' : 'disabled'}>导出公开战报</button></div><div class="history-filters" aria-label="筛选战报">${filters}</div>${list ? `<ol class="history">${list}</ol>` : '<p class="subtle">当前分类还没有已结算的记录。</p>'}<p class="expiry">房间最后一次游戏操作 24 小时后过期。可导出留存。</p></section>`;
@@ -949,7 +988,8 @@
       const remove = canRemove
         ? '<button class="btn-alt" data-do="act" data-type="removeSeat">移除误入座位</button>'
         : '';
-      return `<section class="panel"><h2>${full ? '所有人已就座' : '等待朋友入座'}</h2><p class="subtle">${v.me.isHost ? '人齐后，由你开始发牌。上帝将自动主持之后的环节。' : '人齐后，房主即可开始发牌。'}</p>${v.me.isHost ? `<div class="action-list">${start}${remove}</div>` : ''}</section>`;
+      const remaining = v.config.size - v.players.length;
+      return `<section class="panel lobby-status"><div class="panel-head"><h2>${full ? '所有人已就座' : `还差 ${remaining} 人开局`}</h2><span class="tag">${v.players.length} / ${v.config.size} 人</span></div><progress max="${v.config.size}" value="${v.players.length}" aria-label="入座进度"></progress><p class="subtle">${v.me.isHost ? '你是房主，人齐后点「开始发牌」。' : '人齐后，由房主开始发牌。'}</p>${v.me.isHost ? `<div class="action-list">${start}${remove}</div>` : ''}<a class="text-btn" href="#table-settings">查看本桌设置</a></section>`;
     }
     const secret = isPrivatePhase(v.phase) && privateFor !== v.me.seat;
     const who = v.speaker
@@ -963,7 +1003,7 @@
     const acts = (v.actions || []).filter((a) => a.type !== 'configure');
     let buttons = '';
     if (secret && v.phase !== 'finished')
-      buttons = '<button class="btn" data-do="private">查看我的环节</button>';
+      buttons = '<button class="btn" data-do="private" aria-expanded="false">查看我的身份与行动</button>';
     else
       buttons = acts
         .map(
@@ -1005,7 +1045,17 @@
         result = '已投给 ' + seatLabel(choice.vote) + '。';
       submitted = `<p class="private-note">${escape(result)}</p>`;
     }
-    return `<section class="panel"><h2>${v.phase === 'finished' ? escape(v.winnerText || (v.winner === 'wolf' ? '狼人阵营获胜' : '好人阵营获胜')) : '当前环节'}</h2>${v.phase === 'finished' && v.centerCards ? `<p class="center-reveal">${v.centerCards.map((r, i) => `中央 ${i + 1} · ${escape(modeLabels('oneNight')[r])}`).join('　')}</p>` : ''}${who}<p>${escape(phaseHints[v.phase] || '等待上帝进入下一环节。')}</p>${candidates}${submitted}<div class="action-list">${buttons}</div></section>`;
+    if (v.selection?.vote != null && privateFor !== v.me.seat)
+      submitted = '<p class="private-note">选票已提交，等待开票。</p>';
+    const heading = v.phase === 'finished'
+      ? escape(v.winnerText || (v.winner === 'wolf' ? '狼人阵营获胜' : '好人阵营获胜'))
+      : '当前环节';
+    const revealedNight = isPrivatePhase(v.phase) && !secret;
+    const hide = revealedNight ? '<button class="text-btn" data-do="private" aria-expanded="true">收起私人信息</button>' : '';
+    const hint = revealedNight && !acts.length
+      ? submitted ? '' : '本环节无需你操作，等待系统推进。'
+      : phaseHints[v.phase] || '等待上帝进入下一环节。';
+    return `<section class="panel turn-panel"><div class="panel-head"><h2>${heading}</h2>${hide}</div>${v.phase === 'finished' && v.centerCards ? `<p class="center-reveal">${v.centerCards.map((r, i) => `中央 ${i + 1} · ${escape(modeLabels('oneNight')[r])}`).join('　')}</p>` : ''}${who}${hint ? `<p>${escape(hint)}</p>` : ''}${candidates}${submitted}<div class="action-list">${buttons}</div>${revealedNight ? privateContent() : ''}</section>`;
   }
   function renderRoom() {
     if (!current) return;
@@ -1024,7 +1074,10 @@
     const clock = v.deadline
       ? '<div class="timer"><span id="clock"></span><small>环节倒计时</small></div>'
       : '';
-    main.innerHTML = `<header class="room-banner"><div><small>${escape(modeName(v.config))}${lobby ? ' · 等待大厅' : isOneNight(v.config) ? '' : ` · 第 ${escape(v.day)} 天`} · 房间 <b class="room-code">${escape(v.code)}</b></small><h1>${escape(phaseLabels[v.phase] || '游戏进行中')}</h1></div>${clock}</header><p id="network" class="network" role="status">${escape(networkMessage)}</p><div class="room-layout"><div class="column">${actionPanel()}${lobby ? sharePanel() : rolesPanel()}${lobby ? '' : historyPanel()}</div><div class="column">${seatPanel()}${setupPanel()}</div></div><div class="room-footer">${v.me.isHost ? `<button class="text-btn" data-do="bell" aria-pressed="${!!window.moonBell?.enabled}">公共提示音${window.moonBell?.enabled ? '：开' : '：关'}</button>` : ''}<button class="text-btn" data-do="home">返回首页</button>${!lobby ? '<button class="text-btn" data-do="copy-code">复制房间号</button>' : ''}</div>`;
+    const subtitle = `${escape(modeName(v.config))} · ${lobby ? v.config.size + ' 人桌' : isOneNight(v.config) ? '一夜一投' : '第 ' + escape(v.day) + ' 天'}`;
+    const seatInfo = `你在 <b>${v.me.seat} 号位</b>${v.me.isHost ? ' · 房主' : ''}${v.me.alive ? '' : ' · 已出局'}`;
+    const playing = !lobby && !isPrivatePhase(v.phase);
+    main.innerHTML = `<header class="room-banner"><div><small>${subtitle}</small><h1>${escape(phaseLabels[v.phase] || '游戏进行中')}</h1><span class="banner-seat">${seatInfo}</span></div>${lobby ? `<div class="lobby-code"><small>房间号</small><b class="room-code">${escape(v.code)}</b></div>` : clock}</header><p id="network" class="network" role="status">${escape(networkMessage)}</p><div class="room-layout"><div class="column">${actionPanel()}${lobby ? sharePanel() : playing ? rolesPanel() : ''}${lobby ? '' : historyPanel()}</div><div class="column">${seatPanel()}${setupPanel()}</div></div><div class="room-footer">${v.me.isHost ? `<button class="text-btn" data-do="bell" aria-pressed="${!!window.moonBell?.enabled}">公共提示音${window.moonBell?.enabled ? '：开' : '：关'}</button>` : ''}<button class="text-btn" data-do="home">返回首页</button>${!lobby ? `<button class="text-btn" data-do="copy-code">复制房间号 ${escape(v.code)}</button>` : ''}</div>`;
     for (const el of main.querySelectorAll('[data-event]'))
       if (opened.has(el.dataset.event)) el.open = true;
     if (
@@ -1039,7 +1092,8 @@
       const target = [...main.querySelectorAll('[data-do]')].find(
         (e) =>
           e.dataset.do === focusAction.dataset.do &&
-          e.dataset.type === focusAction.dataset.type,
+          e.dataset.type === focusAction.dataset.type &&
+          e.dataset.filter === focusAction.dataset.filter,
       );
       target?.focus({ preventScroll: true });
     }
@@ -1081,7 +1135,7 @@
     const paired = Array.isArray(a.secondTargets);
     function targetField(name, title, targets) {
       if (!Array.isArray(targets)) return '';
-      if (paired || targets.length > 12) {
+      if (paired || (targets.length > 12 && !['vote', 'wolfVote'].includes(type))) {
         return `<label class="field">${title}<select name="${name}" required><option value="">请选择</option>${targets.map((n) => `<option value="${n}">${escape(targetText(type, n))}</option>`).join('')}</select></label>`;
       }
       return `<div><h3>${title}</h3>${choices(
@@ -1207,7 +1261,12 @@
         closeDialog();
         break;
       case 'rules':
-        rules(b.dataset.mode || current?.config.mode || 'classic');
+        concealPrivate();
+        rules(b.dataset.mode || current?.config.mode || requestedTable()?.mode || 'classic');
+        break;
+      case 'guide':
+        concealPrivate();
+        showGuide(b.dataset.mode || current?.config.mode || requestedTable()?.mode || 'classic');
         break;
       case 'quick-start':
         quickStart(b);
@@ -1246,7 +1305,7 @@
         } else openAction(b.dataset.type);
         break;
       case 'private':
-        privateFor = privateFor === current.me.seat ? null : current.me.seat;
+        privateFor = document.hidden || privateFor === current.me.seat ? null : current.me.seat;
         renderRoom();
         break;
       case 'copy-home':
@@ -1276,9 +1335,12 @@
     }
   });
   dialog.addEventListener('close', () => {
+    if (dialog.open) return;
     currentDialog = null;
     actionPhase = undefined;
     actionType = undefined;
+    body.replaceChildren();
+    byId('dialog-title').textContent = '';
   });
   dialog.addEventListener('click', (e) => {
     if (e.target !== dialog) return;
@@ -1324,11 +1386,7 @@
     if (e.target.name?.startsWith('role_')) updateRoleTotal();
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && privateFor !== null) {
-      privateFor = null;
-      if (currentDialog === 'action') closeDialog();
-      renderRoom();
-    }
+    if (document.hidden) concealPrivate();
     if (!document.hidden && seat) {
       const s = seat;
       api('/api/rooms/' + s.code, { token: s.token, signal: controller.signal })
@@ -1338,10 +1396,13 @@
         .catch(() => {});
     }
   });
+  window.addEventListener('pagehide', concealPrivate);
   setInterval(updateClock, 250);
   const query = new URLSearchParams(location.search);
   const queryCode = query.get('room');
-  const initialCode = queryCode || (!query.has('new') && storage.get('recent'));
+  const guideMode = query.get('guide');
+  const requestedGuide = guideMode === 'classic' || guideMode === 'oneNight';
+  const initialCode = queryCode || (!query.has('new') && !requestedGuide && storage.get('recent'));
   function consumeHostCard() {
     if (!Object.hasOwn(window, 'moonTableHostCard')) return false;
     const token = window.moonTableHostCard;
@@ -1356,12 +1417,12 @@
       const token = storage.get('seat:' + initialCode);
       if (token) startRoom(initialCode, token);
       else if (queryCode) openJoin(queryCode);
-    }
+    } else if (requestedGuide && !queryCode && !query.has('new')) showGuide(guideMode);
   }
   loadSetup()
     .then(() => {
       if (current) renderRoom();
-      else if (!seat && !verifyingHost && !dialog.open && !openingTable) showHome();
+      else if (!seat && !verifyingHost && !openingTable && (!dialog.open || currentDialog === 'guide' || currentDialog === 'rules')) showHome();
     })
     .catch(() => {});
 })();
