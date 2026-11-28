@@ -219,6 +219,19 @@ test('lost create/join responses can be retried without duplicating rooms or sea
   assert.equal((await api.request(path, first.token)).view.players.length, 2);
 });
 
+test('reusing a creation key after expiry opens a fresh table before periodic cleanup', async t => {
+  const api = await serverFixture(t);
+  const create = { name: 'Host', entryKey: randomUUID(), config: { size: 6 } };
+  const first = await api.request('/api/rooms', null, create, 201);
+  const guest = await api.request('/api/rooms/' + first.code + '/join', null, { name: 'Guest' });
+  api.clock.time += RETENTION_MS;
+  const fresh = await api.request('/api/rooms', null, create, 201);
+  assert.equal(fresh.view.players.length, 1);
+  assert.equal(fresh.view.me.isHost, true);
+  assert.deepEqual(await api.request('/api/rooms', null, create, 201), fresh);
+  await api.request('/api/rooms/' + first.code, guest.token, null, 401);
+});
+
 test('six clients play two full days, including a decisive sheriff half-vote', async t => {
   const api = await serverFixture(t);
   const table = await seatTable(api, 6);

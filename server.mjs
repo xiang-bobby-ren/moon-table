@@ -116,7 +116,8 @@ export function createApp({ filename = resolve(root, 'data', 'moon-table.sqlite'
     const name = playerName(body.name);
     const occupied = store.seat(token);
     if (occupied && (!code || occupied.room === code)) {
-      return { ...packet(advance(roomOrFail(occupied.room)), occupied.id, bases), token };
+      const existing = store.load(occupied.room);
+      if (existing) return { ...packet(advance(existing), occupied.id, bases), token };
     }
     const id = randomUUID();
     const room = store.transaction(() => {

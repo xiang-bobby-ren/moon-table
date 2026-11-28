@@ -519,8 +519,7 @@ function actionsFor(room, p) {
       }
       break;
     case 'candidacy':
-      if (room.election.active.includes(seat)) add('withdraw', '退水');
-      else if (!Object.hasOwn(room.election.responses, seat)) {
+      if (!Object.hasOwn(room.election.responses, seat)) {
         add('run', '上警');
         add('pass', '不上警');
       }
@@ -570,8 +569,7 @@ function registerChoice(room, p, type, now) {
   }
   if (type === 'withdraw') {
     election.active = election.active.filter((seat) => seat !== p.seat);
-    if (room.phase === 'campaign')
-      record(room, 'candidacy', `${seatText(p.seat)} 退水`);
+    record(room, 'candidacy', `${seatText(p.seat)} 退水`);
   }
   if (room.phase === 'campaign') {
     if (election.active.length <= 1)

@@ -26,11 +26,19 @@ async function database() {
 
 async function bodyOf(request) {
   if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') fail(415, '请使用 JSON 提交操作。');
-  if (Number(request.headers.get('content-length')) > 8192) fail(413, '提交的内容过长。');
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength > 8192) fail(413, '提交的内容过长。');
+  const limit = 8192;
+  if (Number(request.headers.get('content-length')) > limit) fail(413, '提交的内容过长。');
+  if (!request.body) fail(400, '无法读取提交的内容。');
+  const decoder = new TextDecoder();
+  let length = 0;
+  let text = '';
+  for await (const chunk of request.body) {
+    length += chunk.byteLength;
+    if (length > limit) fail(413, '提交的内容过长。');
+    text += decoder.decode(chunk, { stream: true });
+  }
   try {
-    const body = JSON.parse(new TextDecoder().decode(bytes));
+    const body = JSON.parse(text + decoder.decode());
     if (body && typeof body === 'object' && !Array.isArray(body)) return body;
   } catch {}
   fail(400, '无法读取提交的内容。');
