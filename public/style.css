@@ -237,6 +237,17 @@ h2 {
   gap: 12px;
   margin-top: 28px;
 }
+.hero-settings {
+  display: block;
+  margin-top: 4px;
+  padding: 9px 0;
+  background: transparent;
+  border: 0;
+  color: #fff9e7;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#quick-error:empty { display: none; }
 .btn,
 .btn-alt,
 .btn-hero,

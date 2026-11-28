@@ -200,9 +200,49 @@
       .map((r) => `${roles[r]}${names[r]}`)
       .join(' · ');
   }
+  function requestedTable() {
+    const query = new URLSearchParams(location.search);
+    const mode = query.get('new') ?? 'classic';
+    if (!['classic', 'oneNight'].includes(mode)) return null;
+    const size = Number(query.has('new') && query.has('size') ? query.get('size') : mode === 'oneNight' ? 6 : 9);
+    if (!Number.isInteger(size) || size < (mode === 'oneNight' ? 3 : 6) || size > 20) return null;
+    return { mode, size };
+  }
+  let openingTable = false;
+  const pendingKeys = new Map();
+  async function quickStart(button) {
+    const config = requestedTable();
+    if (openingTable || !config) return;
+    openingTable = true;
+    button.disabled = true;
+    const error = byId('quick-error');
+    error.textContent = '';
+    const keyName = tag('pending:' + config.mode + ':' + config.size);
+    try {
+      await loadSetup();
+      if (!preset(config.size, config.mode)) throw new Error('这个主机没有对应的推荐板子，请选择其他人数或玩法。');
+      let entryKey = pendingKeys.get(keyName);
+      try { entryKey ||= sessionStorage.getItem(keyName); } catch {}
+      entryKey ||= nonce();
+      pendingKeys.set(keyName, entryKey);
+      try { sessionStorage.setItem(keyName, entryKey); } catch {}
+      const name = storage.get('nickname') || '房主';
+      const data = await api('/api/rooms', { method: 'POST', payload: { name, entryKey, config } });
+      startRoom(data.code, data.token, data);
+      pendingKeys.delete(keyName);
+      try { sessionStorage.removeItem(keyName); } catch {}
+    } catch (e) {
+      error.textContent = e.message;
+      button.disabled = false;
+    } finally {
+      openingTable = false;
+    }
+  }
   function showHome() {
     window.drawLandscape?.(null);
     const remembered = storage.get('recent');
+    const ready = requestedTable();
+    const choice = ready || { mode: 'classic', size: 9 };
     const examples = [
       { mode: 'classic', size: 9, title: '标准预女猎', detail: '经典狼人杀' },
       { mode: 'classic', size: 20, title: '二十人屠边', detail: '经典狼人杀' },
@@ -219,7 +259,9 @@
       .join('');
     main.innerHTML = `<section class="hero" aria-labelledby="home-title"><canvas class="hero-art" aria-hidden="true"></canvas>
       <div class="hero-content"><div class="eyebrow">面对面狼人杀</div><h1 id="home-title"><span>天黑，</span><wbr><span>请闭眼。</span></h1>
-      <p>一人一部手机。经典狼人杀或一夜狼，由上帝主持。</p><div class="hero-actions"><button class="btn-hero" data-do="create"><i class="plus-icon" aria-hidden="true"></i>创建房间</button><button class="btn-ghost" data-do="join">加入房间</button></div></div></section>
+      <p>${ready ? `${choice.size} 人${modeName(choice)} · 系统主持，房主也拿牌。` : '开桌链接的人数或玩法无效，请重新选择。'}</p>
+      <div class="hero-actions"><button class="btn-hero" data-do="${ready ? 'quick-start' : 'create'}"><i class="plus-icon" aria-hidden="true"></i>${ready ? '开桌并入座' : '选择玩法'}</button><button class="btn-ghost" data-do="join">加入房间</button></div>
+      <button class="hero-settings" data-do="create" data-mode="${choice.mode}" data-size="${choice.size}">调整玩法、人数或称呼</button><p id="quick-error" role="alert"></p></div></section>
       ${homeAccessPanel()}
       <section aria-labelledby="boards-title"><div class="section-heading"><h2 id="boards-title">推荐板子</h2><button class="text-btn" data-do="custom">自选人数与角色</button></div><div class="boards">${boards}</div></section>
       <div class="home-foot"><i class="dot"></i><span>经典 6–20 人 · 一夜狼 3–20 人</span>${remembered && storage.get('seat:' + remembered) ? `<button class="text-btn" data-do="resume" data-code="${escape(remembered)}">返回我的牌桌</button>` : ''}</div>`;
@@ -402,7 +444,7 @@
       );
     const nameField = edit
       ? ''
-      : `<label class="field">你的称呼<input name="name" required maxlength="16" autocomplete="nickname" placeholder="其他玩家看到的名字" value="${escape(storage.get('nickname'))}"></label>`;
+      : `<label class="field">你的称呼<input name="name" required maxlength="16" autocomplete="nickname" placeholder="其他玩家看到的名字" value="${escape(storage.get('nickname') || '房主')}"></label>`;
     openDialog(
       edit ? '修改本桌设置' : '创建房间',
       `<form id="create-form" class="form-stack" data-edit="${edit}" data-key="${nonce()}">${nameField}
@@ -1167,6 +1209,9 @@
       case 'rules':
         rules(b.dataset.mode || current?.config.mode || 'classic');
         break;
+      case 'quick-start':
+        quickStart(b);
+        break;
       case 'create':
         openCreate(
           Number(b.dataset.size) || 9,
@@ -1294,8 +1339,9 @@
     }
   });
   setInterval(updateClock, 250);
-  const queryCode = new URLSearchParams(location.search).get('room');
-  const initialCode = queryCode || storage.get('recent');
+  const query = new URLSearchParams(location.search);
+  const queryCode = query.get('room');
+  const initialCode = queryCode || (!query.has('new') && storage.get('recent'));
   function consumeHostCard() {
     if (!Object.hasOwn(window, 'moonTableHostCard')) return false;
     const token = window.moonTableHostCard;
@@ -1315,7 +1361,7 @@
   loadSetup()
     .then(() => {
       if (current) renderRoom();
-      else if (!seat && !verifyingHost && !dialog.open) showHome();
+      else if (!seat && !verifyingHost && !dialog.open && !openingTable) showHome();
     })
     .catch(() => {});
 })();

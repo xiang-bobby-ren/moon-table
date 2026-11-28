@@ -28,10 +28,46 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - name: Test the Vercel build with a Marketplace-style connection
-        run: npm run setup:database
+      - name: Build the production site and exercise the packaged room handler
         env:
           POSTGRES_URL: postgresql://postgres:ci-only@127.0.0.1:5432/postgres?sslmode=disable
+          VERCEL_TELEMETRY_DISABLED: '1'
+        run: |
+          # Supply local project settings so this build never requires a provider account.
+          mkdir -p .vercel
+          cat > .vercel/project.json <<'JSON'
+          {"orgId":"team_fixture","projectId":"prj_fixture","projectName":"moon-table-fixture","settings":{"createdAt":1,"framework":null,"nodeVersion":"24.x","rootDirectory":null}}
+          JSON
+          touch .vercel/.env.production.local
+          npx --yes vercel@68.0.0 build --prod --yes --standalone
+          test -s .vercel/output/static/index.html
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          const config = JSON.parse(readFileSync('.vercel/output/config.json'));
+          assert.ok(config.routes.some(r => r.dest?.includes('/api/table?route=')), 'missing API rewrite');
+          JS
+          # Exercise the traced files away from the checkout and its installed dependencies.
+          function_dir="$(mktemp -d)"
+          cp -RL .vercel/output/functions/api/table.func/. "$function_dir"
+          cd "$function_dir"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { randomUUID } from 'node:crypto';
+          import { existsSync, readFileSync } from 'node:fs';
+          import handler from './api/table.js';
+          const { handler: entry } = JSON.parse(readFileSync('.vc-config.json'));
+          assert.ok(existsSync(entry), 'missing packaged function entry point');
+          const req = new Request('https://fixture.example/api/table?route=rooms', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: '房主', entryKey: randomUUID(), config: { mode: 'classic', size: 20 } })
+          });
+          const response = await handler.fetch(req);
+          assert.equal(response.status, 201);
+          const room = await response.json();
+          assert.match(room.code, /^\d{6}$/);
+          assert.equal(room.view.me.isHost, true);
+          JS
       - run: npm test
         env:
           MOON_TEST_DATABASE_URL: postgresql://postgres:ci-only@127.0.0.1:5432/postgres?sslmode=disable

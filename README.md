@@ -7,19 +7,19 @@
 | 经典狼人杀 | 6–20 人 | 多轮昼夜、按座次限时发言和放逐，可选警长，直至一方获胜 |
 | 一夜狼 | 3–10 人基础玩法，11–20 人本桌扩展 | 一夜换牌、一段全桌讨论、一次投票，按最终身份判胜 |
 
-## 用自己的账号开一桌
+## 用手机和自己的免费账号开一桌
 
-**已经连接 Vercel 和 Supabase 的 Codex 或 Claude** 可以替你部署、验证数据库并开出第一桌。把下面这句话发给它，在服务商弹窗里确认使用的账号与授权即可。首次登录、服务条款或套餐选择由服务商提示。
+把下面这句话发给手机上的 Codex、Claude 或其他助手。玩家用浏览器入座，只有部署者需要云账号。
 
-> 请按 https://github.com/xiang-bobby-ren/moon-table 的部署指南，用我自己的 Vercel 和 Supabase 部署，优先使用免费方案。帮我开一桌 9 人经典狼人杀，把玩家入座二维码和我的私有房主卡分开给我。
+> 请读 https://github.com/xiang-bobby-ren/moon-table ，只用我自己的 Vercel Hobby 和 Supabase Free 部署。遇到付费或试用就停。给我在手机上开 9 人经典局的链接。如果你不能代我部署，直接发预填好的 Vercel 安装链接。
 
-人数和玩法可以直接改成「20 人一夜狼」。玩家用普通手机相机扫码入座。房主卡用于在房主自己的手机上接管已创建的座位。[给 Codex / Claude 的部署步骤](docs/agent-setup.md)
-
-**也可以用浏览器部署。** 点下面的按钮，选择自己的 Vercel 团队并连接 Supabase。构建会自动建表。打开部署完成的网址，在手机上创建房间，随后分享大厅里的入座二维码。
+1. **登录和授权。** 已连接账号的助手可以代为部署。也可以直接点下方按钮，在个人 Vercel Hobby 账户里选 Supabase Free（$0）。首次用按钮部署时，Vercel 会让你选择存放仓库副本的 Git 账号，例如 GitHub。若页面只提供收费方案或试用，停在套餐选择页。[Vercel 部署说明](https://vercel.com/docs/deploy-button) · [Supabase 集成定价](https://vercel.com/marketplace/supabase)
+2. **用自己的手机开桌。** 打开助手给的开桌链接，或从 Vercel 部署成功页打开游戏。默认 9 人经典局，可改玩法和人数。点 **开桌并入座**，你就是第一位玩家。
+3. **让朋友扫码。** 把大厅里的玩家二维码或链接发给朋友。人齐后房主点 **开始发牌**，所有人都拿到自己的身份牌。程序主持昼夜、计时、结算和投票，整桌可以一起玩。
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fxiang-bobby-ren%2Fmoon-table&project-name=moon-table&repository-name=moon-table&stores=%5B%7B%22type%22%3A%22integration%22%2C%22integrationSlug%22%3A%22supabase%22%2C%22productSlug%22%3A%22supabase%22%2C%22protocol%22%3A%22storage%22%2C%22allowConnectExistingProduct%22%3Atrue%7D%5D)
 
-**English quick start.** Give your connected assistant this prompt: “Deploy https://github.com/xiang-bobby-ren/moon-table to my Vercel and Supabase accounts. Create a nine-player classic room, give me the guest QR and keep the host card private.” For an offline game, run the local server below and join over the same Wi-Fi.
+**English quick start.** “Read https://github.com/xiang-bobby-ren/moon-table and deploy it using only my Vercel Hobby and Supabase Free accounts. Stop if a paid plan or trial is required. Send me a link to open a nine-player classic table on my phone.” [给部署助手的操作步骤](docs/agent-setup.md)
 
 ## 同一 Wi-Fi 下开第一桌
 
