@@ -6,26 +6,39 @@ import { makeHandler } from './api/table.js';
 import { inviteSvg } from './invite.mjs';
 import { createApp, lanUrls } from './server.mjs';
 
-// The two public QR formats must stay usable before any room or database exists.
+// Public invitations must work before any room or database exists.
 async function verifyPublicCodes(origin, send) {
-  for (const path of ['/', '/?room=123456']) {
+  const getQr = address => send('/api/invite.svg?url=' + encodeURIComponent(address));
+  for (const path of ['/', '/?room=123456', '/?new=classic&size=6', '/?new=classic&size=20',
+    '/?new=oneNight&size=3', '/?new=oneNight&size=20']) {
     const address = origin + path;
-    const response = await send('/api/invite.svg?url=' + encodeURIComponent(address));
-    assert.equal(response.status, 200);
+    const response = await getQr(address);
+    assert.equal(response.status, 200, path);
     assert.match(response.headers.get('content-type'), /image\/svg\+xml/);
     assert.equal(await response.text(), inviteSvg(address));
   }
-  const privateCard = origin + '/?room=123456#seat=' + 'a'.repeat(64);
-  assert.equal((await send('/api/invite.svg?url=' + encodeURIComponent(privateCard))).status, 400);
+  const plan = '/?new=classic&size=9';
+  const credentialedPlan = new URL(plan, origin);
+  credentialedPlan.username = 'user';
+  credentialedPlan.password = 'test';
+  const invalid = [
+    origin + '/?room=123456#seat=' + 'a'.repeat(64),
+    origin + plan + '#private', origin + plan + '#', credentialedPlan.href,
+    'https://other.example' + plan, origin + '/other' + plan,
+    origin + '/?new=classic&size=5', origin + '/?new=oneNight&size=21',
+    origin + '/?new=unknown&size=9', origin + '/?new=classic&size=09', origin + '/?new=classic',
+    origin + plan + '&extra=1', origin + plan + '&size=9', origin + '/?size=9&new=classic',
+  ];
+  for (const address of invalid) assert.equal((await getQr(address)).status, 400, address);
 }
 
-test('hosted homepage and room QR encode only their public browser addresses', async () => {
+test('hosted QR encodes public homepage, room and supported table plan addresses', async () => {
   const handler = makeHandler(() => assert.fail('QR requests must not use a database'));
   const origin = 'https://moontable.example';
   await verifyPublicCodes(origin, path => handler(new Request(origin + path)));
 });
 
-test('LAN homepage and room QR can encode the Wi-Fi address from the computer', async t => {
+test('LAN QR encodes homepage, room and supported table plans at the Wi-Fi address', async t => {
   const wifi = 'http://192.168.12.34:8787';
   const app = createApp({ filename: ':memory:', addresses: [wifi, 'http://10.3.2.1:8787'] });
   app.server.listen(0, '127.0.0.1');

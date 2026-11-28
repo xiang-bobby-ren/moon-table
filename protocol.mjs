@@ -39,10 +39,16 @@ export function seatPacket(room, id, time, bases) {
     joinUrls: bases.map(base => base + '/?room=' + room.code) };
 }
 
+const tablePlans = new Set([
+  ...PRESETS.map(({ size }) => '?new=classic&size=' + size),
+  ...ONE_NIGHT_PRESETS.map(({ size }) => '?new=oneNight&size=' + size),
+]);
+
 export function inviteImage(url, knownOrigin) {
   let link;
   try { link = new URL(url); } catch { fail(400, '邀请链接无效。'); }
+  const publicQuery = !link.search || /^\?room=\d{6}$/.test(link.search) || tablePlans.has(link.search);
   if (!knownOrigin(link) || !['http:', 'https:'].includes(link.protocol) || link.pathname !== '/' ||
-      (link.search && !/^\?room=\d{6}$/.test(link.search)) || link.username || link.password || link.hash) fail(400, '邀请链接无效。');
+      !publicQuery || link.username || link.password || link.href.includes('#')) fail(400, '邀请链接无效。');
   return inviteSvg(link.href);
 }

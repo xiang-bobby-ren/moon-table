@@ -159,6 +159,7 @@
     else if (!seat && !verifyingHost) showHome();
     if (kind === 'guide') showGuide(mode);
     if (kind === 'rules') rules(mode);
+    if (kind === 'plan') openPlan(byId('plan-mode')?.value, Number(byId('plan-size')?.value));
     if (kind === 'ready') openReady();
     if (kind === 'join') {
       openJoin(joinCode, join.dataset.key);
@@ -174,7 +175,7 @@
   }
   function openDialog(title, content, kind) {
     currentDialog = kind;
-    dialog.querySelector('[data-do="language"]').hidden = !['guide', 'rules', 'ready', 'join'].includes(kind);
+    dialog.querySelector('[data-do="language"]').hidden = !['guide', 'rules', 'ready', 'join', 'plan'].includes(kind);
     byId('dialog-title').textContent = title;
     body.innerHTML = content;
     if (!dialog.open) dialog.showModal();
@@ -324,7 +325,8 @@
       <p>${ready ? `${choice.size} ${T("人", "players · ")}${modeName(choice)} ${T("· 系统主持，房主也拿牌。", "· The app moderates. The host plays too.")}` : T("开桌链接的人数或玩法无效，请重新选择。", "This link has an invalid mode or size. Choose a new setup.")}</p>
       <div class="hero-actions"><button class="btn-hero" data-do="${ready ? 'quick-start' : 'create'}"><i class="plus-icon" aria-hidden="true"></i>${ready ? T("开桌并入座", "Host a table") : T("选择玩法", "Choose mode")}</button><button class="btn-ghost" data-do="join">${T("加入房间", "Join a room")}</button></div>
       <button class="hero-settings" data-do="create" data-mode="${choice.mode}" data-size="${choice.size}">${T("调整玩法、人数或称呼", "Change mode, players or nickname")}</button><p id="quick-error" role="alert"></p></div></section>
-      <div class="home-tools"><section aria-labelledby="boards-title"><div class="section-heading"><h2 id="boards-title">${T("推荐板子", "Recommended setups")}</h2><button class="text-btn" data-do="custom">${T("自选人数与角色", "Choose seats & roles")}</button></div><div class="boards">${boards}</div></section>
+      <div class="home-tools"><section aria-labelledby="boards-title"><div class="section-heading"><h2 id="boards-title">${T("推荐板子", "Recommended setups")}</h2><button class="text-btn" data-do="custom">${T("自选人数与角色", "Choose seats & roles")}</button></div><div class="boards">${boards}</div>
+      <button class="btn-alt plan-entry" data-do="plan">${T("规划牌桌", "Plan a table")}</button></section>
       ${homeAccessPanel()}</div>
       <div class="home-foot"><i class="dot"></i><span>${T("经典 6–20 人 · 一夜狼 3–20 人", "Classic 6–20 · One Night 3–20 players")}</span>${remembered && storage.get('seat:' + remembered) ? `<button class="text-btn" data-do="resume" data-code="${escape(remembered)}">${T("返回我的牌桌", "Return to my table")}</button>` : ''}</div>`;
     window.drawLandscape?.(main.querySelector('canvas'));
@@ -374,6 +376,57 @@
       <div><h2 id="start-heading">${T("用手机开桌", "Play on your phone")}</h2><p class="subtle">${links.length ? hint : T("请从手机可访问的网络地址打开首页，以获取扫码入口。", "Open this page at an address reachable from your phone to get a QR code.")}</p></div>
       ${links.length ? qrControls('start', links) : ''}
     </section>`;
+  }
+  async function openPlan(mode, size) {
+    const title = T('规划牌桌', 'Plan a table');
+    if (!realtime) {
+      openDialog(title, `<p role="status">${T('正在读取推荐牌组…', 'Loading recommended decks…')}</p>`, 'plan');
+      try {
+        await loadSetup();
+      } catch (e) {
+        if (currentDialog === 'plan') openDialog(title, `<p role="alert">${escape(e.message)}</p><button class="btn-alt" data-do="plan">${T('重试', 'Try again')}</button>`, 'plan');
+        return;
+      }
+      if (currentDialog !== 'plan') return;
+    }
+    const choice = requestedTable();
+    mode ||= choice?.mode ?? 'classic';
+    if (!modePresets(mode).length) mode = mode === 'classic' ? 'oneNight' : 'classic';
+    if (!modePresets(mode).length) {
+      openDialog(title, `<p>${T('当前主机没有推荐牌组。', 'This server has no recommended decks.')}</p>`, 'plan');
+      return;
+    }
+    size = supportedPlanSize(mode, size || choice?.size);
+    const modes = [['classic', T('经典狼人杀', 'Classic Werewolf')], ['oneNight', T('一夜狼', 'One Night')]]
+      .filter(([key]) => modePresets(key).length)
+      .map(([key, label]) => `<option value="${key}" ${key === mode ? 'selected' : ''}>${label}</option>`).join('');
+    openDialog(title, `<div class="form-stack"><div class="form-grid">
+      <label class="field">${T('玩法', 'Game mode')}<select id="plan-mode">${modes}</select></label>
+      <label class="field">${T('玩家人数', 'Players')}<select id="plan-size">${sizeOptions(mode, size)}</select></label>
+      </div><div id="plan-result" class="form-stack"></div></div>`, 'plan');
+    updatePlan();
+  }
+  function supportedPlanSize(mode, size) {
+    return (preset(size, mode) || preset(mode === 'oneNight' ? 6 : 9, mode) || modePresets(mode)[0]).size;
+  }
+  function updatePlan() {
+    const mode = byId('plan-mode').value;
+    const size = Number(byId('plan-size').value);
+    const { roles } = preset(size, mode);
+    const cards = Object.values(roles).reduce((sum, n) => sum + n, 0);
+    const names = modeLabels(mode);
+    const roster = Object.entries(roles).filter(([, count]) => count)
+      .map(([role, count]) => `<li>${escape(names[role])}<b>×${count}</b></li>`).join('');
+    const path = '/?new=' + mode + '&size=' + size;
+    const links = accessibleLinks(startUrls).map(base => new URL(path, base).href);
+    byId('plan-result').innerHTML = `<section class="plan-deck" aria-live="polite">
+      <h3>${T('推荐牌组', 'Recommended deck')}</h3>
+      <p>${T(`${size} 个座位`, `${size} seats`)}${mode === 'oneNight' ? T(' ＋ 3 张中央牌', ' + 3 center cards') : ''} · ${T(`共 ${cards} 张牌`, `${cards} cards`)}</p>
+      <ul>${roster}</ul></section>
+      <div><h3>${T('房主开桌链接', 'Host setup link')}</h3>
+      <p class="subtle">${T('房主打开此设置后，点「开桌并入座」即可创建房间并获得玩家邀请码。', 'The host opens this setup and taps “Host a table” to create the room and get the player invite.')}</p>
+      ${links.length ? qrControls('plan', links) : `<p class="plan-no-network">${T('如需分享到手机，请用电脑的局域网地址打开此页。', 'To share with a phone, open this page at the computer’s Wi-Fi address.')}</p>`}</div>
+      <a class="btn plan-open" id="plan-open" href="${escape(path)}">${T('在本机打开此设置', 'Open setup on this device')}</a>`;
   }
   function rules(mode = current?.config.mode || 'classic') {
     const classicRules = [
@@ -886,19 +939,20 @@
   }
 
   function qrControls(kind, links) {
-    const home = kind === 'start';
-    const title = home ? T("首页", "Home") : T("入桌", "Room");
+    const titles = { start: T("首页", "Home"), invite: T("入桌", "Room"), plan: T("开桌", "Setup") };
+    const title = titles[kind];
+    const alt = { start: T("扫码打开游戏首页", "Scan to open the game"), invite: T("扫码加入本桌", "Scan to join this room"), plan: T("扫码打开开桌设置", "Scan to open this setup") };
     const qr = escape(qrSource(links[0]));
     const address = links.length === 1
       ? `<input id="${kind}-url" readonly value="${escape(links[0])}">`
       : `<select id="${kind}-url">${links.map(link => `<option value="${escape(link)}">${escape(link)}</option>`).join('')}</select>`;
-    const filename = home ? T("月下狼桌-首页.svg", "moon-table-home.svg") : T("月下狼桌-", "moon-table-") + current.code + '.svg';
+    const filename = T("月下狼桌-", "moon-table-") + ({ start: T("首页", "home"), plan: T("开桌", "setup"), invite: current?.code }[kind]) + '.svg';
     return `<div class="invite">
-      <img id="${kind}-qr" width="160" height="160" alt="${home ? T("扫码打开游戏首页", "Scan to open the game") : T("扫码加入本桌", "Scan to join this room")}" src="${qr}">
+      <img id="${kind}-qr" width="160" height="160" alt="${alt[kind]}" src="${qr}">
       <div class="share-grid"><label class="field">${title}${T("地址", " URL")}${address}</label>
-        <div class="row"><button class="btn-alt" data-do="${home ? 'copy-home' : 'copy-link'}">${T("复制", "Copy ")}${title}${T("链接", " link")}</button>
+        <div class="row"><button class="btn-alt" data-do="copy-url" data-kind="${kind}">${T("复制" + title + "链接", "Copy " + title.toLowerCase() + " link")}</button>
           <a class="text-btn" id="${kind}-download" download="${escape(filename)}" href="${qr}">${T("下载二维码", "Download QR code")}</a>
-          ${home ? '' : `<button class="text-btn" data-do="copy-code">${T("复制房间号", "Copy room code")}</button>`}
+          ${kind === 'invite' ? `<button class="text-btn" data-do="copy-code">${T("复制房间号", "Copy room code")}</button>` : ''}
         </div>
       </div>
     </div>`;
@@ -1344,13 +1398,19 @@
       } else if (!err.status || err.status !== 409) note(err.message);
     }
   }
-  async function copyValue(value, title) {
+  async function copyValue(value, title, field) {
     if (!value) return;
     try {
       if (!navigator.clipboard?.writeText) throw new Error();
       await navigator.clipboard.writeText(value);
       note(T("已复制", "Copied ") + title + T("。", "."));
     } catch {
+      if (field?.select) {
+        field.focus();
+        field.select();
+        note(T('链接已选中，可手动复制。', 'Link selected. Use your device’s Copy command.'));
+        return;
+      }
       openDialog(
         title,
         `<label class="field">${T("长按或选中后复制", "Press and hold or select to copy")}<input readonly id="copy-value" value="${escape(value)}"></label>`,
@@ -1385,6 +1445,9 @@
         break;
       case 'quick-start':
         quickStart(b);
+        break;
+      case 'plan':
+        openPlan();
         break;
       case 'create':
         openCreate(
@@ -1424,12 +1487,11 @@
         privateFor = document.hidden || privateFor === current.me.seat ? null : current.me.seat;
         renderRoom();
         break;
-      case 'copy-home':
-        copyValue(byId('start-url')?.value, T("首页链接", "home link"));
+      case 'copy-url': {
+        const field = byId(b.dataset.kind + '-url');
+        copyValue(field?.value, T('链接', 'link'), field);
         break;
-      case 'copy-link':
-        copyValue(byId('invite-url')?.value, T("入桌链接", "room link"));
-        break;
+      }
       case 'filter-history':
         historyFilter = b.dataset.filter;
         renderRoom();
@@ -1475,6 +1537,12 @@
     if (e.target.id === 'start-url') syncQr('start');
   });
   body.addEventListener('change', (e) => {
+    if (e.target.id === 'plan-mode') {
+      const size = byId('plan-size');
+      size.innerHTML = sizeOptions(e.target.value, supportedPlanSize(e.target.value, size.value));
+    }
+    if (e.target.id === 'plan-mode' || e.target.id === 'plan-size') updatePlan();
+    if (e.target.id === 'plan-url') syncQr('plan');
     if (e.target.name === 'target' && e.target.form?.elements.target2) {
       const second = e.target.form.elements.target2;
       if (second.value === e.target.value) second.value = '';
@@ -1539,7 +1607,7 @@
   loadSetup()
     .then(() => {
       if (current) renderRoom();
-      else if (!seat && !verifyingHost && !openingTable && (!dialog.open || currentDialog === 'guide' || currentDialog === 'rules')) showHome();
+      else if (!seat && !verifyingHost && !openingTable && (!dialog.open || ['guide', 'rules', 'plan'].includes(currentDialog))) showHome();
     })
     .catch(() => {});
 })();
