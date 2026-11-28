@@ -29,13 +29,27 @@ async function jsonBody(req) {
   fail(400, '无法读取提交的内容。');
 }
 
-export function lanUrls(port) {
-  const priority = name => /wi-?fi|wireless|wlan|无线/i.test(name) ? 0
-    : /vpn|tailscale|virtual|docker|wsl|vethernet|tun\d/i.test(name) ? 2 : 1;
-  const networks = Object.entries(networkInterfaces()).sort(([a], [b]) => priority(a) - priority(b));
-  return [...new Set(networks.flatMap(([, entries]) => entries)
-    .filter(n => n?.family === 'IPv4' && !n.internal && !n.address.startsWith('169.254.'))
-    .map(n => 'http://' + n.address + ':' + port))];
+export function lanUrls(port, interfaces = networkInterfaces()) {
+  const wifi = /wi-?fi|wireless|wlan|^wlp|无线/i;
+  const virtual = /vpn|tailscale|virtual|docker|wsl|vethernet|veth|^tun\d|^utun\d|^wg\d/i;
+  const networks = Object.entries(interfaces)
+    .filter(([name]) => !virtual.test(name))
+    .sort(([a], [b]) => Number(wifi.test(b)) - Number(wifi.test(a)));
+  const candidate = networks.flatMap(([, entries]) => entries)
+    .find(n => n?.family === 'IPv4' && !n.internal &&
+      /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(n.address));
+  return candidate ? ['http://' + candidate.address + ':' + port] : [];
+}
+
+function requestBases(req, preferred) {
+  const authority = req.headers.host;
+  if (!authority || /[\s\\/?#@]/.test(authority)) return [];
+  let origin;
+  try { origin = new URL((req.socket.encrypted ? 'https://' : 'http://') + authority); }
+  catch { return []; }
+  if (!/^(?:localhost|127(?:\.\d+){3}|\[::1\]|0\.0\.0\.0)$/i.test(origin.hostname)) return [origin.origin];
+  // Only the machine running the game needs to discover its Wi-Fi invite address.
+  return /^(?:::1|(?:::ffff:)?127(?:\.\d+){3})$/i.test(req.socket.remoteAddress) ? preferred : [];
 }
 
 export function createApp({ filename = resolve(root, 'data', 'moon-table.sqlite'), now = Date.now, addresses } = {}) {
@@ -51,12 +65,12 @@ export function createApp({ filename = resolve(root, 'data', 'moon-table.sqlite'
     return room;
   }
 
-  function packet(room, id) {
-    return seatPacket(room, id, now(), localBases);
+  function packet(room, id, bases) {
+    return seatPacket(room, id, now(), bases);
   }
 
   function sendStream(client, room) {
-    const data = packet(room, client.id);
+    const data = packet(room, client.id, client.bases);
     // A private night action must not wake unrelated seats or reveal submission timing.
     const snapshot = JSON.stringify({ ...data.view, serverNow: undefined });
     if (snapshot === client.snapshot) return;
@@ -97,12 +111,12 @@ export function createApp({ filename = resolve(root, 'data', 'moon-table.sqlite'
     deadlines.set(room.code, timer);
   }
 
-  function enter(code, body) {
+  function enter(code, body, bases) {
     const token = entryToken(body.entryKey, code || 'create');
     const name = playerName(body.name);
     const occupied = store.seat(token);
     if (occupied && (!code || occupied.room === code)) {
-      return { ...packet(advance(roomOrFail(occupied.room)), occupied.id), token };
+      return { ...packet(advance(roomOrFail(occupied.room)), occupied.id, bases), token };
     }
     const id = randomUUID();
     const room = store.transaction(() => {
@@ -122,13 +136,13 @@ export function createApp({ filename = resolve(root, 'data', 'moon-table.sqlite'
       return current;
     });
     broadcast(room);
-    return { ...packet(room, id), token };
+    return { ...packet(room, id, bases), token };
   }
 
-  function submit(room, id, body) {
+  function submit(room, id, body, bases) {
     const { phaseId, requestId } = body;
     checkRequestId(requestId);
-    if (store.seen(room.code, id, requestId)) return packet(room, id);
+    if (store.seen(room.code, id, requestId)) return packet(room, id, bases);
     if (phaseId !== room.phaseId) fail(409, '这个环节已经结束，请查看当前操作。');
     const removed = body.type === 'removeSeat' && room.players.find(p => p.seat === body.target);
     store.transaction(() => {
@@ -138,7 +152,7 @@ export function createApp({ filename = resolve(root, 'data', 'moon-table.sqlite'
       store.record(room.code, id, requestId);
     });
     broadcast(room);
-    return packet(room, id);
+    return packet(room, id, bases);
   }
 
   function json(res, status, data) {
@@ -164,32 +178,33 @@ export function createApp({ filename = resolve(root, 'data', 'moon-table.sqlite'
       return res.end(req.method === 'HEAD' ? undefined : bytes);
     }
     const method = req.method;
+    const bases = requestBases(req, localBases);
     if (method === 'GET' && url.pathname === '/api/invite.svg') {
       const svg = inviteImage(url.searchParams.get('url'), link =>
-        localBases.includes(link.origin) || link.host === req.headers.host);
+        bases.includes(link.origin) || link.host === req.headers.host);
       res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'private, max-age=300' });
       return res.end(svg);
     }
     if (method === 'GET' && url.pathname === '/api/setup') {
-      return json(res, 200, setup(localBases, 'sse'));
+      return json(res, 200, setup(bases, 'sse'));
     }
-    if (method === 'POST' && url.pathname === '/api/rooms') return json(res, 201, enter(null, await jsonBody(req)));
+    if (method === 'POST' && url.pathname === '/api/rooms') return json(res, 201, enter(null, await jsonBody(req), bases));
     const match = /^\/api\/rooms\/(\d{6})(?:\/(join|actions|events))?$/.exec(url.pathname);
     if (!match) fail(404, '未找到房间接口。');
     const [, code, operation] = match;
-    if (operation === 'join' && method === 'POST') return json(res, 200, enter(code, await jsonBody(req)));
+    if (operation === 'join' && method === 'POST') return json(res, 200, enter(code, await jsonBody(req), bases));
     const token = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization || '')?.[1];
     const seat = token && store.seat(token);
     if (!seat || seat.room !== code) fail(401, '此浏览器的入座凭证无效。');
     // Read the full request before loading the room. No await splits a mutation.
     const action = operation === 'actions' && method === 'POST' ? await jsonBody(req) : null;
     const room = advance(roomOrFail(code));
-    if (action) return json(res, 200, submit(room, seat.id, action));
+    if (action) return json(res, 200, submit(room, seat.id, action, bases));
     if (method !== 'GET') fail(405, '不支持此请求。');
-    if (!operation) return json(res, 200, packet(room, seat.id));
+    if (!operation) return json(res, 200, packet(room, seat.id, bases));
     if (operation !== 'events') fail(405, '不支持此请求。');
     const clients = streams.get(code) || new Set();
-    const client = { res, id: seat.id, snapshot: null };
+    const client = { res, id: seat.id, bases, snapshot: null };
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'X-Accel-Buffering': 'no' });
     streams.set(code, clients);
     clients.add(client);
@@ -212,7 +227,7 @@ export function createApp({ filename = resolve(root, 'data', 'moon-table.sqlite'
       json(res, err.status || 500, { error: err.status ? err.message : '服务暂时无法完成操作，请重试。' });
     });
   });
-  server.on('listening', () => { localBases = addresses ?? lanUrls(server.address().port); });
+  server.on('listening', () => { localBases = addresses?.slice(0, 1) ?? lanUrls(server.address().port); });
   const maintenance = setInterval(() => {
     store.clean();
     for (const [code, clients] of streams) {

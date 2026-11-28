@@ -97,13 +97,14 @@
     entries.forEach(Object.freeze);
     Object.freeze(entries);
   }
-  function list(mode) {
-    return Object.hasOwn(catalog, mode) ? catalog[mode] : empty;
+  function list(mode, lang = 'zh') {
+    const cards = lang === 'en' ? window.moonEnglishRoles : catalog;
+    return cards && Object.hasOwn(cards, mode) ? cards[mode] : empty;
   }
   window.moonRoleGuide = Object.freeze({
     list,
-    get(mode, role) {
-      return list(mode).find((entry) => entry.role === role) || null;
+    get(mode, role, lang) {
+      return list(mode, lang).find((entry) => entry.role === role) || null;
     },
   });
 })();

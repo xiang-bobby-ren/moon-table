@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   actOneNight,
   normalizeOneNightConfig,
@@ -187,8 +188,13 @@ function randomBelow(limit) {
   } while (word[0] >= bound);
   return word[0] % limit;
 }
+function everyoneReady(room) {
+  return room.players.length === room.config.size &&
+    room.players.every(player => player.readyForPhase === room.phaseId);
+}
 function start(room, now) {
   ensure(room.players.length === room.config.size, '等所有玩家入座后再开局');
+  ensure(everyoneReady(room), '等所有玩家确认准备后再开局');
   const deck = Object.entries(room.config.roles).flatMap(([role, count]) =>
     Array(count).fill(role),
   );
@@ -457,8 +463,10 @@ function actionsFor(room, p) {
   const night = room.night;
   switch (room.phase) {
     case 'lobby':
+      if (room.players.length === room.config.size && p.readyForPhase !== room.phaseId)
+        add('ready', '阅读规则并准备');
       if (room.hostId === p.id) {
-        if (room.players.length === room.config.size) add('start', '开始游戏');
+        if (everyoneReady(room)) add('start', '开始游戏');
         if (room.players.length > 1)
           add(
             'removeSeat',
@@ -588,8 +596,18 @@ export function act(room, id, action, now = Date.now()) {
     ensure(typeof input === 'object' && !Array.isArray(input), '房间设置无效');
     const config = normalizeConfig({ mode: room.config.mode, ...input });
     ensure(config.size >= room.players.length, '人数不能小于已入座人数');
+    if (isDeepStrictEqual(room.config, config)) return;
     room.config = config;
     change(room, 'lobby', now);
+    return;
+  }
+  if (room.phase === 'lobby' && action.type === 'start' && p.id === room.hostId)
+    return start(room, now);
+  if (room.phase === 'lobby' && action.type === 'ready') {
+    ensure(room.players.length === room.config.size, '等所有玩家入座后再准备');
+    ensure(action.rulesRead === true, '请先阅读本局规则简介，再确认准备');
+    // Reconfiguring or releasing a seat advances the lobby phase and expires old acknowledgments.
+    p.readyForPhase = room.phaseId;
     return;
   }
   if (room.config.mode === 'oneNight' && room.phase !== 'lobby')
@@ -601,8 +619,7 @@ export function act(room, id, action, now = Date.now()) {
   if (allowed.targets)
     ensure(allowed.targets.includes(target), '请选择有效座位');
   const night = room.night;
-  if (type === 'start') start(room, now);
-  else if (type === 'removeSeat') {
+  if (type === 'removeSeat') {
     room.players.splice(target - 1, 1);
     room.players.forEach((player, index) => {
       player.seat = index + 1;
@@ -707,16 +724,18 @@ export function view(room, id, now = Date.now()) {
     deadline: room.deadline,
     serverNow: now,
     hostSeat: room.players.find((player) => player.id === room.hostId).seat,
-    players: room.players.map(({ seat, name, alive, role }) => ({
+    players: room.players.map(({ seat, name, alive, role, readyForPhase }) => ({
       seat,
       name,
       alive,
       sheriff: room.sheriff === seat,
+      ...(room.phase === 'lobby' ? { ready: readyForPhase === room.phaseId } : {}),
       ...(room.phase === 'finished' ? { role } : {}),
     })),
     me: {
       seat: p.seat,
       isHost: p.id === room.hostId,
+      ...(room.phase === 'lobby' ? { ready: p.readyForPhase === room.phaseId } : {}),
       alive: p.alive,
       role: p.role,
       notes: p.notes.slice(),

@@ -151,6 +151,23 @@ h2 {
   align-items: center;
   gap: 12px;
 }
+.language-switch {
+  white-space: nowrap;
+  color: var(--pine);
+  font-size: .86rem;
+}
+.language-switch[hidden] { display: none; }
+.dialog-top h2 { flex: 1; }
+.briefing-mode { font-weight: 650; color: var(--pine); }
+.briefing-rules { margin: 14px 0; }
+.table-talk { color: var(--pine); padding-block: 10px; }
+.table-talk summary { cursor: pointer; font-weight: 650; }
+.table-talk ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.table-talk li { border-top: 1px solid var(--line); padding: 7px 0; }
+.table-talk li b, .table-talk li span { display: block; }
+.table-talk li span { color: var(--soft); }
+html:lang(en) .hero h1 span { white-space: normal; }
+html:lang(en) .hero h1 span:first-child { margin-inline-end: .25em; }
 .guide-link {
   min-height: 44px;
   padding: 7px 12px;
@@ -1390,6 +1407,11 @@ select {
   .invite .text-btn { font-size: .8rem; }
 }
 @media (max-width: 360px) {
+  .mast-inner { width: calc(100% - 20px); }
+  .mast-inner .emblem { display: none; }
+  .table-help .guide-link .book { display: none; }
+  .table-help .rules-link { padding-inline: 6px; }
+  .dialog-top { gap: 6px; }
   .hero-actions button { min-width: 0; padding-inline: 7px; white-space: nowrap; }
   .hero-actions .plus-icon { display: none; }
   .board { grid-template-columns: minmax(0, 1fr); gap: 5px; }

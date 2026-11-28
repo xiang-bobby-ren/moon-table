@@ -12,11 +12,16 @@ function lobby(size, config = {}) {
   for (let s = 2; s <= size; s++) joinRoom(room, {id:id(s), name:`玩家${s}`}, now);
   return room;
 }
+function readyEveryone(room) {
+  for (const player of room.players)
+    act(room, player.id, { type: 'ready', rulesRead: true }, now);
+}
 // Keep seats stable in rule examples while testing the production shuffle separately.
 function table(roles, config = {}) {
   const counts = {};
   for (const role of roles) counts[role] = (counts[role] ?? 0) + 1;
   const room = lobby(roles.length, {roles:counts, sheriff:false, ...config});
+  readyEveryone(room);
   send(room,1,'start');
   for (const p of room.players) {
     p.role = roles[p.seat - 1];
@@ -47,6 +52,7 @@ test('every preset deals the configured number of secret roles and restores from
     assert.equal(room.config.size,preset.size);
     assert.throws(() => send(room,2,'start'));
     assert.throws(() => joinRoom(room,{id:'another',name:'多一人'}));
+    readyEveryone(room);
     send(room,1,'start');
     room = JSON.parse(JSON.stringify(room));
     const seen = room.players.map(p => see(room,p.seat));
@@ -90,8 +96,46 @@ test('a saved v0.1 table with no mode continues as classic with its original pri
   assert.equal(tick(restored,restored.deadline),true);
   assert.equal(restored.phase,'hunter');
 });
+test('each rules briefing is confirmed by its own seat, including the host, in both modes', () => {
+  for (const [mode, size] of [['classic', 6], ['oneNight', 3]]) {
+    const original = createRoom({code:'123456',config:{mode,size},hostId:id(1),name:'Host'}, now);
+    // A saved lobby from before the ready feature has no acknowledgment fields.
+    const room = JSON.parse(JSON.stringify(original));
+    const ready = seat => send(room,seat,'ready',undefined,{rulesRead:true});
+    assert.equal(see(room,1).me.ready,false);
+    assert.throws(() => ready(1), /入座/);
+    for (let s=2;s<=size;s++) joinRoom(room,{id:id(s),name:'Player '+s});
+    assert.ok(actions(room,1).includes('ready'));
+    assert.ok(!actions(room,1).includes('start'));
+    assert.throws(() => send(room,2,'ready'), /阅读/);
+    assert.throws(() => send(room,2,'ready',undefined,{rulesRead:'true'}), /阅读/);
+    for (let s=2;s<=size;s++) ready(s);
+    assert.throws(() => send(room,1,'start'), /准备/);
+    assert.ok(see(room,2).players.slice(1).every(p => p.ready));
+    assert.equal(see(room,2).players[0].ready,false);
+    ready(1);
+    ready(1);
+    assert.ok(actions(room,1).includes('start'));
+    assert.ok(!actions(room,1).includes('ready'));
+    assert.ok(!actions(room,2).includes('start'));
+    assert.throws(() => send(room,2,'start'));
+    const phase = room.phaseId;
+    act(room,id(1),{type:'configure',config:room.config}, now);
+    assert.equal(room.phaseId,phase);
+    act(room,id(1),{type:'configure',config:{...room.config,voteSeconds:30}}, now);
+    assert.equal(room.phaseId,phase+1);
+    assert.ok(see(room,2).players.every(p => !p.ready));
+    assert.throws(() => send(room,1,'start'), /准备/);
+    readyEveryone(room);
+    const restored = JSON.parse(JSON.stringify(room));
+    assert.ok(see(restored,1).players.every(p => p.ready));
+    send(restored,1,'start');
+    assert.equal(restored.phase,mode === 'classic' ? 'night' : 'onNight');
+  }
+});
 test('host can release a lobby seat, later seats shift, the old window expires and the table can refill', () => {
   const room = lobby(6);
+  readyEveryone(room);
   const phaseBefore = room.phaseId;
   const hostTargets = see(room,1).actions.find(a => a.type === 'removeSeat').targets;
   assert.deepEqual(hostTargets,[2,3,4,5,6]);
@@ -107,6 +151,8 @@ test('host can release a lobby seat, later seats shift, the old window expires a
   assert.equal(see(room,4).me.seat,3);
   assert.ok(!actions(room,1).includes('start'));
   assert.equal(joinRoom(room,{id:'replacement',name:'新玩家'}),6);
+  assert.ok(see(room,1).players.every(p => !p.ready));
+  readyEveryone(room);
   send(room,1,'start');
   assert.throws(() => send(room,1,'removeSeat',2));
   assert.equal(view(room,'replacement').me.seat,6);
@@ -287,6 +333,7 @@ test('all civilians eliminated grants wolf edge victory, even while good roles s
 test('all fifteen classic boards can reach a result using the public player action interfaces', () => {
   for (const {size} of PRESETS) {
     const room = lobby(size);
+    readyEveryone(room);
     send(room,1,'start');
     for (let step = 0; step < 1500 && room.phase !== 'finished'; step++) {
       const privateViews = room.players.map(p => see(room,p.seat));

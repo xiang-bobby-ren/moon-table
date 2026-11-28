@@ -54,8 +54,13 @@ async function seatTable(api, size, sheriff = true, overrides = {}) {
   const move = (seat, phaseId, action, status = 200) => api.request(path + '/actions', seat.token,
     { requestId: randomUUID(), phaseId, ...action }, status);
   const read = seat => api.request(path, seat.token);
-  const start = () => move(host, host.view.phaseId, { type: 'start' });
-  return { path, host, seats, read, move, start };
+  const readyAll = (players = seats, phaseId = host.view.phaseId) =>
+    Promise.all(players.map(seat => move(seat, phaseId, { type: 'ready', rulesRead: true })));
+  const start = async () => {
+    await readyAll();
+    return move(host, host.view.phaseId, { type: 'start' });
+  };
+  return { path, host, seats, read, move, readyAll, start };
 }
 
 async function* packets(response) {
@@ -76,7 +81,7 @@ async function* packets(response) {
 
 test('releasing a lobby seat closes its stream and revokes only that credential', async t => {
   const api = await serverFixture(t);
-  const { host, seats, path, move, read } = await seatTable(api, 6);
+  const { host, seats, path, move, read, readyAll } = await seatTable(api, 6);
   const removed = seats[1];
   const stream = packets(await fetch(api.url + path + '/events', {
     headers: { Authorization: 'Bearer ' + removed.token }, signal: AbortSignal.timeout(3000)
@@ -89,6 +94,8 @@ test('releasing a lobby seat closes its stream and revokes only that credential'
   assert.equal((await read(seats[2])).view.me.seat, 2);
   const replacement = await api.request(path + '/join', null, { name: '补位' });
   assert.equal(replacement.view.me.seat, 6);
+  await move(host, host.view.phaseId, { type: 'ready', rulesRead: true }, 409);
+  await readyAll([host, ...seats.slice(2), replacement], room.view.phaseId);
   assert.equal((await move(host, room.view.phaseId, { type: 'start' })).view.phase, 'night');
 });
 
@@ -152,6 +159,7 @@ test('a persisted seat and deadline survive a server restart, then expire togeth
   const api = await serverFixture(t, { persist: true });
   const table = await seatTable(api, 6, false);
   const action = { type: 'start', requestId: randomUUID() };
+  await table.readyAll();
   const original = await table.move(table.host, 0, action);
   const guest = await table.read(table.seats[1]);
   await api.restart();

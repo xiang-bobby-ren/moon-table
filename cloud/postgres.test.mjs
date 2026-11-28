@@ -67,6 +67,17 @@ test('two cloud instances handle concurrent twenty-player tables on PostgreSQL',
     assert.equal(new Set(seats.map(s => s.token)).size, 20);
     await join(1, { name: '第二十一人' }, 400);
     const start = { type: 'start', requestId: randomUUID() };
+    await submit(0, host, host.view.phaseId, start, 400);
+    const confirm = { type: 'ready', rulesRead: true, requestId: randomUUID() };
+    await Promise.all([
+      ...seats.slice(1).map((seat, i) => submit(i % 2, seat, host.view.phaseId, confirm)),
+      submit(1, seats[1], host.view.phaseId, confirm),
+    ]);
+    const waiting = (await read(1, host)).view;
+    assert.equal(waiting.me.ready, false);
+    assert.ok(waiting.players.slice(1).every(player => player.ready));
+    await submit(1, host, host.view.phaseId, start, 400);
+    await submit(0, host, host.view.phaseId, confirm);
     const [first, replay] = await Promise.all([0, 1].map(i => submit(i, host, host.view.phaseId, start)));
     assert.equal(first.view.phaseId, replay.view.phaseId);
     const snapshots = await Promise.all(seats.map((seat, i) => read(i % 2, seat)));
