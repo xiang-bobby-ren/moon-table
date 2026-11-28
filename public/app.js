@@ -259,6 +259,23 @@
   }
   let openingTable = false;
   const pendingKeys = new Map();
+  // An entry key outlives reloads and redrawn forms until its seat is confirmed, so retrying a
+  // create or join whose response was lost reaches the seat the server already made. A join key
+  // is kept per device, like the saved seat; a create key per tab, so a host can open several rooms.
+  function pendingKey(scope, device = false, seed = '') {
+    const keyName = tag('pending:' + scope);
+    let entryKey = pendingKeys.get(keyName);
+    try { entryKey ||= (device ? localStorage : sessionStorage).getItem(keyName); } catch {}
+    entryKey ||= seed || nonce();
+    pendingKeys.set(keyName, entryKey);
+    try { (device ? localStorage : sessionStorage).setItem(keyName, entryKey); } catch {}
+    return entryKey;
+  }
+  function settleKey(scope, device = false) {
+    const keyName = tag('pending:' + scope);
+    pendingKeys.delete(keyName);
+    try { (device ? localStorage : sessionStorage).removeItem(keyName); } catch {}
+  }
   async function quickStart(button) {
     const config = requestedTable();
     if (openingTable || !config) return;
@@ -266,20 +283,15 @@
     button.disabled = true;
     const error = byId('quick-error');
     error.textContent = '';
-    const keyName = tag('pending:' + config.mode + ':' + config.size);
+    const scope = config.mode + ':' + config.size;
     try {
       await loadSetup();
       if (!preset(config.size, config.mode)) throw new Error(T("这个主机没有对应的推荐板子，请选择其他人数或玩法。", "This setup is unavailable on this host. Choose another mode or table size."));
-      let entryKey = pendingKeys.get(keyName);
-      try { entryKey ||= sessionStorage.getItem(keyName); } catch {}
-      entryKey ||= nonce();
-      pendingKeys.set(keyName, entryKey);
-      try { sessionStorage.setItem(keyName, entryKey); } catch {}
+      const entryKey = pendingKey(scope);
       const name = storage.get('nickname') || T("房主", "Host");
       const data = await api('/api/rooms', { method: 'POST', payload: { name, entryKey, config } });
       startRoom(data.code, data.token, data);
-      pendingKeys.delete(keyName);
-      try { sessionStorage.removeItem(keyName); } catch {}
+      settleKey(scope);
     } catch (e) {
       error.textContent = e.message;
       button.disabled = false;
@@ -1246,6 +1258,17 @@
       'action',
     );
   }
+  // A retry reuses its request key so the server can drop the duplicate, but a changed choice is a
+  // new request: under the old key the server would replay the earlier result while the dialog
+  // reported success.
+  const sentRequests = new WeakMap();
+  function requestKey(form, payload) {
+    const signature = JSON.stringify(payload);
+    const last = sentRequests.get(form);
+    const key = !last ? form.dataset.key : last.signature === signature ? last.key : nonce();
+    sentRequests.set(form, { signature, key });
+    return key;
+  }
   async function submitAction(payload, key, phaseId) {
     const session = seat;
     const p = await api('/api/rooms/' + session.code + '/actions', {
@@ -1271,11 +1294,8 @@
         return;
       }
       if (f.id === 'create-form' && f.dataset.edit === 'true') {
-        await submitAction(
-          { type: 'configure', config: collectConfig(f) },
-          f.dataset.key,
-          current.phaseId,
-        );
+        const payload = { type: 'configure', config: collectConfig(f) };
+        await submitAction(payload, requestKey(f, payload), current.phaseId);
         if (body.contains(f)) closeDialog();
         note(T("设置已保存。", "Settings saved."));
         return;
@@ -1290,7 +1310,7 @@
             throw new Error(T("请选择两个不同的位置。", "Choose two different positions."));
         }
         if (data.has('signal')) payload.signal = data.get('signal');
-        await submitAction(payload, f.dataset.key, actionPhase);
+        await submitAction(payload, requestKey(f, payload), actionPhase);
         if (body.contains(f)) closeDialog();
         note(T("已提交。", "Submitted."));
         return;
@@ -1304,14 +1324,19 @@
       }
       const name = f.elements.name.value.trim();
       if (!name) throw new Error(T("请填写你的称呼。", "Enter a nickname."));
-      const payload = { name, entryKey: f.dataset.key };
+      const payload = { name };
       if (!join) payload.config = collectConfig(f);
+      // A join may start from the form's key, which a language switch carries over. A create must
+      // not, or a retry with changed settings would get back the room made with the old ones.
+      const scope = join ? 'join:' + code : 'create:' + JSON.stringify(payload.config);
+      payload.entryKey = pendingKey(scope, join, join ? f.dataset.key : '');
       const data = await api(
         join ? '/api/rooms/' + code + '/join' : '/api/rooms',
         { method: 'POST', payload },
       );
       storage.set('nickname', name);
       startRoom(data.code, data.token, data);
+      settleKey(scope, join);
     } catch (err) {
       if (body.contains(f)) {
         error.textContent = err.message;

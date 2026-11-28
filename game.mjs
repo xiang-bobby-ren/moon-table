@@ -506,7 +506,7 @@ function actionsFor(room, p) {
       if (['seer', 'guard'].includes(p.role)) add('pass', '本夜跳过');
       break;
     case 'witch':
-      if (p.alive && p.role === 'witch') {
+      if (p.alive && p.role === 'witch' && !night.witchChoice) {
         if (p.antidote && night.kill && night.kill !== seat)
           add('save', '使用解药', [night.kill]);
         if (p.poison)
@@ -628,17 +628,13 @@ export function act(room, id, action, now = Date.now()) {
     night.signals.push({ seat: p.seat, signal: action.signal, target });
     if (night.signals.length > 24) night.signals.shift();
   } else if (room.phase === 'night') {
+    // Night windows always run to their deadline. Ending one as soon as its last secret actor
+    // chose would let the whole table read from the clock which roles are still alive.
     night.decisions[p.seat] = type === 'pass' ? 0 : target;
     if (type === 'inspect') {
       const camp = playerAt(room, target).role === 'wolf' ? '狼人' : '好人';
       p.notes.push(`第 ${room.day} 夜 · ${seatText(target)} 为${camp}阵营`);
     }
-    if (
-      nightActors(room).every((actor) =>
-        Object.hasOwn(night.decisions, actor.seat),
-      )
-    )
-      resolveNightChoices(room, now);
   } else if (room.phase === 'witch') {
     if (type === 'save') {
       night.save = target;
@@ -652,7 +648,8 @@ export function act(room, id, action, now = Date.now()) {
       p.notes.push(
         `第 ${room.day} 夜 · 对 ${seatText(target)} 使用${type === 'save' ? '解药' : '毒药'}`,
       );
-    finishNight(room, now);
+    // One potion per night; the window still runs to its deadline, as it does for a dead witch.
+    night.witchChoice = type === 'pass' ? { pass: true } : { [type]: target };
   } else if (['run', 'withdraw'].includes(type) || room.phase === 'candidacy')
     registerChoice(room, p, type, now);
   else if (type === 'endSpeech') nextSpeaker(room, now);
@@ -690,6 +687,8 @@ function currentSelection(room, p) {
     const key = { wolf: 'wolfVote', seer: 'inspect', guard: 'guard' }[p.role];
     return target || p.role === 'wolf' ? { [key]: target } : { pass: true };
   }
+  if (room.phase === 'witch' && p.role === 'witch' && room.night.witchChoice)
+    return { ...room.night.witchChoice };
   if (
     room.phase === 'candidacy' &&
     Object.hasOwn(room.election.responses, seat)

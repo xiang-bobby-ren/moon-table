@@ -44,6 +44,11 @@ function emptyNight(room) {
   tick(room,room.deadline);
   if (room.phase === 'witch') tick(room,room.deadline);
 }
+// Night windows run to their deadline even after every secret actor has chosen.
+function endNightWindow(room) {
+  assert.ok(['night','witch'].includes(room.phase));
+  assert.equal(tick(room,room.deadline),true);
+}
 
 test('every preset deals the configured number of secret roles and restores from JSON', () => {
   assert.deepEqual(PRESETS.map(p => p.size), Array.from({length: 15}, (_, i) => i + 6));
@@ -171,6 +176,8 @@ test('wolf signals and knife votes are private, revisable, and limited to preset
   send(room,2,'wolfVote',5);
   assert.throws(() => send(room,3,'inspect',3));
   send(room,3,'inspect',1);
+  assert.equal(room.phase,'night');
+  endNightWindow(room);
   assert.equal(room.phase,'speech');
   assert.ok(room.players.every(p => p.alive));
   assert.match(see(room,3).me.notes[0], /1 号 为狼人阵营/);
@@ -182,11 +189,15 @@ test('witch can only treat one player per night; guard plus antidote fails; prio
   for (const s of [1,2,3,4]) send(room,s,'wolfVote',9);
   send(room,5,'pass');
   send(room,8,'guard',9);
+  endNightWindow(room);
   assert.equal(room.phase,'witch');
   assert.equal(see(room,6).me.knifeTarget,9);
   assert.equal(see(room,5).me.knifeTarget,null);
   assert.throws(() => send(room,6,'save',8));
   send(room,6,'save',9);
+  assert.deepEqual(see(room,6).selection,{save:9});
+  assert.throws(() => send(room,6,'poison',2));
+  endNightWindow(room);
   assert.equal(room.phase,'hunter');
   assert.equal(see(room,6).me.antidote,false);
   assert.deepEqual(room.history.at(-1).deaths,[9]);
@@ -204,9 +215,11 @@ test('knife on witch cannot be self-saved, simultaneous poison suppresses a hunt
   const room = table(nine);
   for (const s of [1,2,3]) send(room,s,'wolfVote',5);
   send(room,4,'pass');
+  endNightWindow(room);
   assert.equal(see(room,5).me.knifeTarget,5);
   assert.ok(!actions(room,5).includes('save'));
   send(room,5,'poison',6);
+  endNightWindow(room);
   assert.deepEqual(room.history.at(-1).deaths,[5,6]);
   assert.ok(!room.history.at(-1).text.includes('毒'));
   assert.deepEqual(actions(room,6),['pass']);
@@ -218,7 +231,9 @@ test('sheriff registration is sealed, withdrawn public candidates are excluded, 
   const room = table(nine,{sheriff:true});
   for (const s of [1,2,3]) send(room,s,'wolfVote',7);
   send(room,4,'pass');
+  endNightWindow(room);
   send(room,5,'pass');
+  endNightWindow(room);
   assert.equal(room.phase,'candidacy');
   send(room,7,'run');
   assert.deepEqual(see(room,1).candidates,[]);
@@ -311,6 +326,7 @@ test('hunter resolves before win; last wolf and last god dying yields village vi
   const room = table(six);
   room.players[0].alive = room.players[2].alive = false;
   send(room,2,'wolfVote',4);
+  endNightWindow(room);
   assert.equal(room.phase,'hunter');
   assert.equal(room.winner,null);
   assert.ok(actions(room,4).includes('shoot'));
@@ -327,9 +343,32 @@ test('all civilians eliminated grants wolf edge victory, even while good roles s
   send(room,1,'wolfVote',6);
   send(room,2,'wolfVote',6);
   send(room,3,'pass');
+  endNightWindow(room);
   send(room,6,'pass');
   assert.equal(room.winner,'wolf');
   assert.equal(room.phase,'finished');
+});
+test('night windows always run to their deadline, so the clock never shows whether a power role is alive', () => {
+  const villagerClock = room => { const v = see(room,9); return [v.phase, v.deadline]; };
+  // The same nine-seat board twice; in the second, the seer (4) and witch (5) are already out.
+  const [alive, dead] = [false, true].map(gone => {
+    const room = table(nine);
+    if (gone) room.players[3].alive = room.players[4].alive = false;
+    return room;
+  });
+  for (const room of [alive, dead]) for (const s of [1,2,3]) send(room,s,'wolfVote',7);
+  send(alive,4,'inspect',1);
+  assert.equal(alive.phase,'night');
+  assert.deepEqual(villagerClock(alive),villagerClock(dead));
+  for (const room of [alive, dead]) endNightWindow(room);
+  send(alive,5,'pass');
+  assert.throws(() => send(alive,5,'poison',2));
+  assert.deepEqual(see(alive,5).selection,{pass:true});
+  assert.deepEqual(see(alive,1).selection,{});
+  assert.equal(alive.phase,'witch');
+  assert.deepEqual(villagerClock(alive),villagerClock(dead));
+  for (const room of [alive, dead]) endNightWindow(room);
+  assert.deepEqual(villagerClock(alive),villagerClock(dead));
 });
 
 test('all fifteen classic boards can reach a result using the public player action interfaces', () => {

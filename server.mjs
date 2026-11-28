@@ -69,19 +69,40 @@ export function createApp({ filename = resolve(root, 'data', 'moon-table.sqlite'
     return seatPacket(room, id, now(), bases);
   }
 
+  // Forget a stream before closing it, so no later broadcast or heartbeat writes to an ended response.
+  function release(client) {
+    const clients = streams.get(client.code);
+    if (!clients?.delete(client) || clients.size) return;
+    streams.delete(client.code);
+    clearTimeout(deadlines.get(client.code));
+    deadlines.delete(client.code);
+  }
+
+  function closeStream(client) {
+    release(client);
+    client.res.end();
+  }
+
+  function push(client, chunk) {
+    // A phone that stops reading must not hold up the table: drop its stream and let it reconnect.
+    if (client.res.write(chunk)) return;
+    release(client);
+    client.res.destroy();
+  }
+
   function sendStream(client, room) {
     const data = packet(room, client.id, client.bases);
     // A private night action must not wake unrelated seats or reveal submission timing.
     const snapshot = JSON.stringify({ ...data.view, serverNow: undefined });
     if (snapshot === client.snapshot) return;
     client.snapshot = snapshot;
-    if (!client.res.write('data: ' + JSON.stringify(data) + '\n\n')) client.res.end();
+    push(client, 'data: ' + JSON.stringify(data) + '\n\n');
   }
 
   function broadcast(room) {
-    for (const client of streams.get(room.code) || []) {
+    for (const client of [...(streams.get(room.code) || [])]) {
       if (room.players.some(player => player.id === client.id)) sendStream(client, room);
-      else client.res.end();
+      else closeStream(client);
     }
     schedule(room);
   }
@@ -205,18 +226,13 @@ export function createApp({ filename = resolve(root, 'data', 'moon-table.sqlite'
     if (!operation) return json(res, 200, packet(room, seat.id, bases));
     if (operation !== 'events') fail(405, '不支持此请求。');
     const clients = streams.get(code) || new Set();
-    const client = { res, id: seat.id, bases, snapshot: null };
+    const client = { res, code, id: seat.id, bases, snapshot: null };
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'X-Accel-Buffering': 'no' });
     streams.set(code, clients);
     clients.add(client);
-    res.on('close', () => {
-      clients.delete(client);
-      if (!clients.size) {
-        streams.delete(code);
-        clearTimeout(deadlines.get(code));
-        deadlines.delete(code);
-      }
-    });
+    res.on('close', () => release(client));
+    // A failed write to one phone must never take down the whole table.
+    res.on('error', () => release(client));
     sendStream(client, room);
     schedule(room);
   }
@@ -231,10 +247,11 @@ export function createApp({ filename = resolve(root, 'data', 'moon-table.sqlite'
   server.on('listening', () => { localBases = addresses?.slice(0, 1) ?? lanUrls(server.address().port); });
   const maintenance = setInterval(() => {
     store.clean();
-    for (const [code, clients] of streams) {
+    for (const [code, clients] of [...streams]) {
       const exists = store.load(code);
-      for (const { res } of clients) {
-        if (!exists || !res.write(': heartbeat\n\n')) res.end();
+      for (const client of [...clients]) {
+        if (exists) push(client, ': heartbeat\n\n');
+        else closeStream(client);
       }
     }
   }, 15000);

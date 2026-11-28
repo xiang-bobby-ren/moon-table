@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -17,6 +18,7 @@ async function serverFixture(t, { persist = false } = {}) {
   const clock = { time: initialTime };
   const fixture = {
     clock,
+    get server() { return app.server; },
     async restart() {
       if (app) await app.close();
       app = createApp({ filename, now: () => clock.time, addresses: [] });
@@ -97,6 +99,48 @@ test('releasing a lobby seat closes its stream and revokes only that credential'
   await move(host, host.view.phaseId, { type: 'ready', rulesRead: true }, 409);
   await readyAll([host, ...seats.slice(2), replacement], room.view.phaseId);
   assert.equal((await move(host, room.view.phaseId, { type: 'start' })).view.phase, 'night');
+});
+
+test('a phone that stops reading its live stream is dropped while the rest of the table plays on', async t => {
+  const api = await serverFixture(t);
+  const { host, seats, path, move } = await seatTable(api, 20);
+  const accepted = new Map();
+  api.server.on('connection', socket => accepted.set(socket.remotePort, socket));
+  // A frozen tab opens its stream and then never reads it again.
+  const frozen = await new Promise((resolve, reject) => {
+    const req = httpRequest(api.url + path + '/events',
+      { headers: { Authorization: 'Bearer ' + seats[1].token } }, resolve);
+    req.on('error', reject);
+    req.end();
+  });
+  frozen.pause();
+  t.after(() => frozen.destroy());
+  const frozenOnServer = accepted.get(frozen.socket.localPort);
+  assert.ok(frozenOnServer);
+
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const hostFeed = packets(await fetch(api.url + path + '/events', {
+    headers: { Authorization: 'Bearer ' + host.token }, signal: controller.signal,
+  }));
+  let hostSees = (await hostFeed.next()).value.view.phaseId;
+  (async () => { for await (const update of hostFeed) hostSees = update.view.phaseId; })().catch(() => {});
+
+  let phaseId = host.view.phaseId;
+  for (let i = 0; !frozenOnServer.destroyed; i++) {
+    assert.ok(i < 5000, 'the frozen stream was never dropped');
+    const room = await move(host, phaseId, { type: 'configure', config: { size: 20, speechSeconds: 15 + (i % 2) } });
+    phaseId = room.view.phaseId;
+  }
+  const room = await move(host, phaseId, { type: 'configure', config: { size: 20, speechSeconds: 30 } });
+  for (const stop = Date.now() + 3000; hostSees !== room.view.phaseId;) {
+    assert.ok(Date.now() < stop, 'the host stream stopped receiving updates');
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  const again = packets(await fetch(api.url + path + '/events', {
+    headers: { Authorization: 'Bearer ' + seats[1].token }, signal: AbortSignal.timeout(3000),
+  }));
+  assert.equal((await again.next()).value.view.phaseId, room.view.phaseId);
 });
 
 test('a twenty-seat classic table supports simultaneous joins, private SSE and action retries', async t => {
@@ -286,7 +330,8 @@ test('six clients play two full days, including a decisive sheriff half-vote', a
   assert.equal(stage.phase, 'night');
   await move(wolfB, stage.phaseId, { type: 'wolfVote', target: seat(citizen) });
   await move(sheriff, stage.phaseId, { type: 'inspect', target: seat(wolfB) });
-  stage = (await read(host)).view;
+  assert.equal((await read(host)).view.phase, 'night');
+  await nextDeadline();
   assert.deepEqual(stage.history.filter(e => e.kind === 'dawn').at(-1).deaths, [seat(citizen)]);
   await confirmDeath(citizen);
   assert.equal(stage.phase, 'speech');
