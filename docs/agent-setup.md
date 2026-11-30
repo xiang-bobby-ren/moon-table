@@ -7,7 +7,7 @@
 ## 手机助手只有聊天功能时
 
 1. 直接把下面的**安装链接**作为可点击链接发给房主，保留完整参数。链接已预填公开仓库和 Supabase 产品。房主在手机浏览器登录 Vercel，选择个人 Hobby 账户和自己的 Git 账号（例如 GitHub），授权保存项目副本，确认 Supabase Free（$0）后部署。免费资源名额用尽时可连接房主选定的已有免费项目。若不能免费继续，停在此步。[用 Vercel 安装月下狼桌](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fxiang-bobby-ren%2Fmoon-table&project-name=moon-table&repository-name=moon-table&stores=%5B%7B%22type%22%3A%22integration%22%2C%22integrationSlug%22%3A%22supabase%22%2C%22productSlug%22%3A%22supabase%22%2C%22protocol%22%3A%22storage%22%2C%22allowConnectExistingProduct%22%3Atrue%7D%5D)
-2. 部署成功后，房主在手机打开生产网站。首页可直接开默认的 9 人经典桌。若要发指定玩法的开桌链接，只需房主把自己项目的生产网址发回聊天，用下文的格式添加玩法和人数。此时可以报告「网站已上线」。打开链接并点 **开桌并入座** 后才会生成房间号和玩家二维码。
+2. 部署成功后，房主在手机打开生产网站。首页可直接开默认的 9 人经典桌，也可点 **规划牌桌**，按玩法和人数查看推荐牌组，复制开桌链接或下载二维码。此时可以报告「网站已上线」。打开设置并点 **开桌并入座** 后才会生成房间号和玩家二维码。
 3. 房主分享大厅里的玩家码或房间链接。每个人都用昵称入座，可在自己的手机上切换中文或 English。人齐后，房主和玩家各自点 **阅读规则并准备**，读完本局简介，点 **我已读完，准备好了**。全员确认后，房主点 **开始发牌**，也会收到一张身份牌。
 
 ## 选择账户并连接数据库
